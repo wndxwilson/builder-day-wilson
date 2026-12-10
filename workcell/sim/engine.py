@@ -164,7 +164,7 @@ class Simulation:
             self.closed = False
             self.d.ctrl[self.jaw] = 1.
             if self.held:
-                self.held, self.released = False, self.footprint_inside()
+                self.held, self.released = False, True
                 self.rest_time = 0.
                 self.d.eq_active[self.weld] = 0
                 self.message = 'Brick released.'

@@ -13,6 +13,24 @@ let seq = 0, dy = 0, capture = false, attempt = 0, lastStep = 0
 let demo = [], demoIndex = -1, demoTime = 0, lastFrame = 0
 let error = '', loadFailed = false
 
+for (let i = 0; i < 14; i++) {
+  const spark = document.createElement('i')
+  spark.style.setProperty('--angle', (i * 360 / 14) + 'deg')
+  spark.style.setProperty('--reach', (i % 2 ? 88 : 112) + 'px')
+  $('sparks').append(spark)
+}
+
+let collectionRequest = 0
+async function refreshCollection() {
+  const request = ++collectionRequest
+  try {
+    const dashboard = await api('dashboard')
+    if (request === collectionRequest) $('brick-count').textContent = dashboard.mine?.demos ?? 0
+  } catch {
+    if (request === collectionRequest) $('brick-count').textContent = '—'
+  }
+}
+
 async function api(path, data) {
   const response=await fetch('/api/'+path, data===undefined
     ? {signal:AbortSignal.timeout(30000)}
@@ -65,20 +83,24 @@ async function sendFrame(command){
 }
 function hint() {
   if (error) return error
-  if (saved) return 'Placement saved. One demonstration added.'
-  if (!active) return 'Place the orange brick in the blue bin.'
-  if (state.held && state.inside) return touch ? 'Tap Release to drop the brick.' : 'Right-click to release into the bin.'
-  if (state.held) return 'Lift the brick and move it over the bin.'
-  if (state.picked && !state.closed && state.inside) return 'Let the brick settle.'
+  if (saved) return 'Brick collected. Demonstration saved.'
+  if (!active) return 'Place the orange brick in the blue box.'
+  if (state.held && state.inside) return touch ? 'Tap Release over the box.' : 'Right-click to release over the box.'
+  if (state.held) return 'Lift the brick and move it over the blue box.'
+  if (state.picked && state.inside) return 'Let the brick settle in the box.'
   if (state.closed) return 'Open the gripper and line up with the brick.'
   if (state.near) return touch ? 'Tap Grip to pick up the brick.' : 'Left-click to pick up the brick.'
   return touch ? 'Reach toward the brick and lower the gripper.' : 'W to reach. E to lower. Mouse ↑↓ to tilt.'
 }
 
 function paint() {
+  $('launch').hidden = Boolean(run) || active
+  $('launch').disabled = starting || (!render && !loadFailed)
+  $('launch').textContent = loadFailed ? 'Retry' : starting ? 'Starting…' : 'Start recording'
+  $('start').hidden = !$('launch').hidden
   $('start').disabled = starting || (!render && !loadFailed)
   $('start').textContent = loadFailed ? 'Retry' : starting ? 'Starting…' : active ? 'Pause' :
-    saved ? 'Play again' : run && !newRunNeeded ? 'Resume' : 'Start'
+    saved ? 'Record again' : run && !newRunNeeded ? 'Resume' : 'Record run'
   const status = loadFailed ? 'Unavailable' : !render ? 'Loading' : saved ? 'Saved' : active ? 'Recording' :
     run ? 'Paused' : demo.length && !reducedMotion.matches ? 'Demo' : 'Ready'
   if ($('phase').textContent !== status) $('phase').textContent = status
@@ -100,11 +122,13 @@ function pause() {
 }
 
 function accept(result) {
+  if (result.saved && (!saved || run !== result.run)) void refreshCollection()
   run = result.run
   const seconds = Math.floor(result.elapsed || 0)
   $('timer').textContent = Math.floor(seconds / 60) + ':' + String(seconds % 60).padStart(2, '0')
   seq = result.seq
   state = result.state
+  $('receipt').hidden = !result.saved
   saved = result.saved
   render(state)
   if (saved) pause()
@@ -155,6 +179,7 @@ function toggleRun() {
   else if (active) pause()
   else void start()
 }
+$('launch').onclick = toggleRun
 $('start').onclick = toggleRun
 
 async function tick() {
@@ -191,7 +216,11 @@ function frame(now) {
     const index = Math.floor(demoTime/76) % demo.length
     if (index !== demoIndex) {
       demoIndex = index
-      render(demo[index].state)
+      const pose = demo[index].state
+      render(pose)
+      if (!error) $('hint').textContent = touch
+        ? pose.won ? 'Brick in the box!' : pose.held ? 'Lift and turn over the box, then tap Release.' : pose.picked ? 'Let the brick settle.' : 'Use Reach and Lower, then tap Grip.'
+        : demo[index].caption
     }
   }
   lastFrame = now
@@ -281,6 +310,7 @@ async function boot() {
   // The pre-start motion is unscored and uses the same two cameras as the run.
   try { demo = await api('tutorial'); paint() } catch {}
 }
+void refreshCollection()
 void boot()
 if (location.hash === '#account' || location.hash === '#leaderboard') {
   void showDetails().then(() => {

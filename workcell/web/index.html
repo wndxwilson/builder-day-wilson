@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
   <meta name="theme-color" content="#c3dbdd">
-  <meta name="description" content="Guide the SO-101 robot arm and place the orange brick in the bin.">
+  <meta name="description" content="Guide the SO-101 robot arm and place the orange brick in the blue box.">
   <title>Brickshift · SO-101 simulator</title>
   <link rel="icon" href="/favicon.svg">
   <link rel="stylesheet" href="/style.css">
@@ -16,7 +16,7 @@
   </div>
   <header class="identity">
     <img src="/favicon.svg" alt="" width="36" height="36">
-    <div><h1>Brickshift</h1><span>SO-101</span></div>
+    <div><h1>Brickshift</h1><span>SO-101 · Data collection</span></div>
   </header>
   <aside class="control-notes" aria-labelledby="notes-title">
     <h2 id="notes-title">Controls</h2>
@@ -34,14 +34,21 @@
     <figcaption><i aria-hidden="true"></i>Wrist camera</figcaption>
     <div id="wrist-view"><span aria-hidden="true" class="crosshair"></span></div>
   </figure>
+  <button id="launch" class="primary" disabled>Start recording</button>
+  <div class="receipt" id="receipt" hidden role="status">
+    <span class="brick-bin" aria-hidden="true"><i></i></span>
+    <span class="spark-ring" id="sparks" aria-hidden="true"></span>
+    <div><strong>Brick in the box!</strong><small>+1 brick · Demonstration saved</small></div>
+  </div>
   <div class="hud">
+    <div class="collection"><span aria-hidden="true">▦</span><b id="brick-count">—</b><small>Bricks</small></div>
     <div class="task">
       <span class="phase" id="phase" role="status">Loading</span>
       <time id="timer" aria-label="Run time">0:00</time>
-      <p id="hint">Place the orange brick in the blue bin.</p>
+      <p id="hint">Place the orange brick in the blue box.</p>
     </div>
     <div class="actions">
-      <button id="start" class="primary" disabled>Start</button>
+      <button id="start" class="primary" hidden>Resume</button>
       <button id="help" aria-label="Controls and runs" title="Controls and runs">Controls</button>
     </div>
   </div>

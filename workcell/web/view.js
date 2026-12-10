@@ -46,6 +46,17 @@ export function createView(host, inset, model) {
     if (g.name.startsWith('bin_')) color.setHex(0x476f9c)
     const mat = new T.MeshStandardMaterial({color,roughness:.64,metalness:printed ? .07 : .025})
     const part = new T.Mesh(geo,mat)
+    if (g.name === 'brick_shape') {
+      const stud = new T.CylinderGeometry(.0034, .0034, .002, 16)
+      stud.rotateX(Math.PI / 2)
+      for (const x of [-.011, 0, .011]) {
+        for (const y of [-.0055, .0055]) {
+          const peg = new T.Mesh(stud, mat)
+          peg.position.set(x, y, g.size[2] + .001)
+          part.add(peg)
+        }
+      }
+    }
     part.castShadow = g.name!=='table'
     part.receiveShadow = true
     part.matrixAutoUpdate = false
