@@ -1,31 +1,45 @@
-const el=id=>document.getElementById(id)
-let signup=true
-function mode(create){
-  signup=create;el('submit').textContent=create?'Create account':'Sign in'
-  el('swap').textContent=create?'Sign in instead':'Create an account'
-  const password=el('member').elements.password
-  password.minLength=create?8:1;password.autocomplete=create?'new-password':'current-password'
-  el('intro').textContent=create?'Keep your current demos under a name you can use on another device.':'Sign in to access the demos saved on your named account.'
-}
-async function request(path,body){
-  const response=await fetch('/api/'+path,body?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}:{})
-  const data=await response.json()
-  if(!response.ok)throw new Error(data.error||'Could not complete the request.')
-  return data
-}
-el('swap').onclick=()=>mode(!signup)
-el('member').onsubmit=async e=>{
-  e.preventDefault();el('submit').disabled=true
-  try{const f=e.target.elements;await request(signup?'signup':'login',{handle:f.handle.value.trim(),password:f.password.value});location.assign('/')}
-  catch(err){el('notice').textContent=err.message}
-  finally{el('submit').disabled=false}
-}
-el('logout').onclick=async()=>{try{await request('logout',{});location.assign('/')}catch(err){el('notice').textContent=err.message}}
-mode(true)
-try{
-  const {user}=await request('dashboard')
-  if(user && !user.name.startsWith('Guest-')){
-    el('heading').textContent=user.name;el('intro').textContent='Your placements and downloads are saved to this player account.'
-    el('member').hidden=true;el('logout').hidden=false
+export async function openAccount(panel, api) {
+  panel.hidden = false
+  if (panel.childElementCount) { panel.querySelector('input,button')?.focus(); return }
+  const {user, account_login} = await api('dashboard')
+  if (!account_login) return
+  const named = user && !user.name.startsWith('Guest-')
+  const heading = document.createElement('h3')
+  heading.textContent = named ? user.name : 'Player account'
+  const notice = document.createElement('p')
+  notice.setAttribute('role','status')
+  panel.append(heading)
+  if (named) {
+    const logout = document.createElement('button')
+    logout.textContent = 'Sign out'
+    logout.onclick = async () => {
+      try { await api('logout',{}); location.assign('/') }
+      catch (e) { notice.textContent=e.message }
+    }
+    panel.append(logout,notice)
+    return
   }
-}catch(err){el('notice').textContent=err.message}
+  const form = document.createElement('form')
+  form.innerHTML = '<label>Player name<input name="handle" autocomplete="username" minlength="3" maxlength="24" required></label><label>Password<input name="password" type="password" maxlength="128" required></label><button type="submit"></button> <button type="button"></button>'
+  const [submit,swap] = form.querySelectorAll('button')
+  let create = true
+  function showMode() {
+    submit.textContent = create ? 'Create account' : 'Sign in'
+    swap.textContent = create ? 'Sign in instead' : 'Create an account'
+    form.elements.password.autocomplete = create ? 'new-password' : 'current-password'
+    form.elements.password.minLength = create ? 8 : 1
+  }
+  swap.onclick = () => { create = !create; showMode() }
+  form.onsubmit = async e => {
+    e.preventDefault()
+    submit.disabled = true
+    try {
+      await api(create?'signup':'login',{handle:form.elements.handle.value.trim(),password:form.elements.password.value})
+      location.assign('/')
+    } catch (e) { notice.textContent = e.message }
+    finally { submit.disabled = false }
+  }
+  showMode()
+  panel.append(form,notice)
+  form.elements.handle.focus()
+}

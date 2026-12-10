@@ -32,7 +32,7 @@ class HostedGame(unittest.TestCase):
                 self.assertNotIn('type="password"',page)
                 before = c.get('/api/dashboard').json()['total']
                 self.assertEqual(c.post('/api/run',json={},headers={'Origin':'https://other.invalid'}).status_code,403)
-                with patch('sim.server.secrets.randbelow', return_value=6):
+                with patch('sim.server.secrets.randbelow', side_effect=[30, 25]):
                     run = c.post('/api/run',json={'restart':True}).json()
                 self.assertIn('run',run)
                 seq=0

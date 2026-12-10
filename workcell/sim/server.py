@@ -40,7 +40,7 @@ def observation(world):
 class Run:
     def __init__(self, handle):
         self.world = world = Simulation()
-        offset = tuple((secrets.randbelow(13)-6)/1000 for _ in range(2))
+        offset = ((secrets.randbelow(41) - 30) / 1000, (secrets.randbelow(61) - 25) / 1000)
         world.reset(offset)
         world.qindices = [*world.qa, world.m.joint('gripper').qposadr[0]]
         self.id = secrets.token_hex(16)
@@ -55,7 +55,7 @@ class Run:
         self.seq = 0
 
     def response(self):
-        return dict(run=self.id, seq=self.seq, state=self.world.state(), saved=self.saved)
+        return dict(run=self.id, seq=self.seq, elapsed=len(self.record['steps']) / HZ, state=self.world.state(), saved=self.saved)
 
     def step(self, data, store, user):
         with self.lock:

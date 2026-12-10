@@ -6,7 +6,7 @@ function unpack(b64, Type) {
 function transform(matrix, a) {
   matrix.set(a[3],a[4],a[5],a[0], a[6],a[7],a[8],a[1], a[9],a[10],a[11],a[2], 0,0,0,1)
 }
-export function createView(host, model) {
+export function createView(host, inset, model) {
   const renderer = new T.WebGLRenderer({antialias:true, powerPreference:'high-performance'})
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.7))
   renderer.shadowMap.enabled = true
@@ -63,27 +63,71 @@ export function createView(host, model) {
   const grid = new T.BufferGeometry()
   grid.setAttribute('position',new T.Float32BufferAttribute(lines,3))
   scene.add(new T.LineSegments(grid,new T.LineBasicMaterial({color:0x829f9f,transparent:true,opacity:.18})))
-  const bench = new T.PerspectiveCamera(33,1,.002,12)
-  bench.up.set(0,0,1)
-  bench.position.set(.37,-.54,.315)
-  bench.lookAt(.114,0,.086)
-  const wrist = new T.PerspectiveCamera(66,1,.002,12)
-  wrist.matrixAutoUpdate=false
-  let current, mode='bench', width=0, height=0
-  function draw(){
-    const w=host.clientWidth,h=host.clientHeight
-    if(!current || !w || !h) return
-    if(w!==width || h!==height){renderer.setSize(w,h,false); width=w; height=h}
-    const cam=mode==='wrist'?wrist:bench
-    cam.aspect=w/h
-    cam.updateProjectionMatrix()
-    renderer.render(scene,cam)
+  // Looking along (1, -1, 1) with an orthographic lens gives equal axis scales.
+  const bench = new T.OrthographicCamera(-1, 1, 1, -1, .002, 12)
+  bench.up.set(0, 0, 1)
+  const target = new T.Vector3(.115, 0, .09)
+  bench.position.copy(target).add(new T.Vector3(.6, -.6, .6))
+  bench.lookAt(target)
+
+  const wrist = new T.PerspectiveCamera(66, 4/3, .002, 12)
+  wrist.matrixAutoUpdate = false
+  let width = 0, height = 0, insetRect, hasPose = false
+  renderer.shadowMap.autoUpdate = false
+
+  function draw() {
+    if (!hasPose || !width || !height) return
+    renderer.setScissorTest(false)
+    renderer.setViewport(0, 0, width, height)
+    renderer.shadowMap.needsUpdate = true
+    renderer.render(scene, bench)
+    if (insetRect.width && insetRect.height) {
+      const {x, y, width: w, height: h} = insetRect
+      renderer.setScissor(x, y, w, h)
+      renderer.setViewport(x, y, w, h)
+      renderer.setScissorTest(true)
+      renderer.render(scene, wrist)
+      renderer.setScissorTest(false)
+    }
   }
-  new ResizeObserver(draw).observe(host)
-  return (state, nextMode) => {
-    current=state; mode=nextMode
-    state.geoms.forEach((v,i)=>{transform(parts[i].matrix,v); parts[i].matrixWorldNeedsUpdate=true})
-    transform(wrist.matrix,state.camera); wrist.matrixWorldNeedsUpdate=true
+
+  function resize() {
+    const surface = host.getBoundingClientRect()
+    const box = inset.getBoundingClientRect()
+    width = Math.round(surface.width)
+    height = Math.round(surface.height)
+    if (!width || !height) return
+    renderer.setSize(width, height, false)
+    const aspect = width / height
+    const halfHeight = Math.max(.23, .25 / aspect)
+    Object.assign(bench, {
+      left: -halfHeight * aspect, right: halfHeight * aspect,
+      top: halfHeight, bottom: -halfHeight
+    })
+    bench.updateProjectionMatrix()
+    insetRect = {
+      x: Math.round(box.left - surface.left), y: Math.round(surface.bottom - box.bottom),
+      width: Math.round(box.width), height: Math.round(box.height)
+    }
+    if (box.height) {
+      wrist.aspect = box.width / box.height
+      wrist.updateProjectionMatrix()
+    }
+    draw()
+  }
+
+  const observer = new ResizeObserver(resize)
+  observer.observe(host)
+  observer.observe(inset)
+  resize()
+  return state => {
+    hasPose = true
+    state.geoms.forEach((pose, i) => {
+      transform(parts[i].matrix, pose)
+      parts[i].matrixWorldNeedsUpdate = true
+    })
+    transform(wrist.matrix, state.camera)
+    wrist.matrixWorldNeedsUpdate = true
     draw()
   }
 }

@@ -55,7 +55,7 @@ class WebJourney(unittest.TestCase):
         self.assertEqual(sum(g['name'].startswith('stud_') for g in model['model']['geoms']),6)
         for endpoint in ('/','/app.js','/view.js','/cover.jpg','/style.css','/three.module.min.js'):
             self.assertTrue(self.req(endpoint)[0])
-        with patch('sim.server.secrets.randbelow',return_value=6):
+        with patch('sim.server.secrets.randbelow',side_effect=[30, 25]):
             run,cookie=self.req('/api/run',{})
         self.assertTrue(cookie.startswith('bsid='))
         self.assertRegex(run['user']['name'],r'^Guest-[A-F0-9]{8}$')
