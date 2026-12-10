@@ -1,5 +1,6 @@
-"""Export verified competition recordings from SQLite."""
+"""Export verified competition recordings from the configured database."""
 import argparse
+from contextlib import closing
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -9,7 +10,7 @@ from sim.store import Store, configured_database
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('output', type=Path)
-    parser.add_argument('--database', help='SQLite file. Defaults to BRICKSHIFT_DB_PATH or data/brickshift.sqlite.')
+    parser.add_argument('--database', help='PostgreSQL URI. Defaults to the configured database.')
     parser.add_argument('--format', choices=('raw', 'lerobot'), default='raw')
     parser.add_argument('--repo-id', default='brickshift/so101-sim', help='Local LeRobot dataset identifier.')
     parser.add_argument('--state-only', action='store_true', help='Export LeRobot without rendering camera videos.')
@@ -20,12 +21,9 @@ def main():
         parser.error('Choose a new output path.')
 
     database = args.database or configured_database()
-    try:
-        store = Store(database, initialize=False)
-    except FileNotFoundError:
-        parser.error('The SQLite database does not exist.')
+    store = Store(database, initialize=False)
 
-    with TemporaryDirectory(dir=args.output.parent) as temp:
+    with closing(store), TemporaryDirectory(dir=args.output.parent) as temp:
         staged = Path(temp) / args.output.name
         if args.format == 'raw':
             with staged.open('wb') as output:

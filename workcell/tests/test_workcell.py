@@ -1,47 +1,35 @@
-from email.message import Message
-import gzip
 import io
 import json
-from pathlib import Path
-import tempfile
-from types import SimpleNamespace
+import os
 import unittest
 from unittest.mock import patch
 import zipfile
 
 import numpy as np
 
-from sim.server import Handler, IDLE_SECONDS, Station
-from sim.store import Store
+from fastapi.testclient import TestClient
+
+from sim.asgi import create_app
+from sim.server import IDLE_SECONDS
+from camera_fixture import CAMERA
 
 
+@unittest.skipUnless(os.getenv('BRICKSHIFT_TEST_DATABASE'), 'Requires a disposable PostgreSQL test database')
 class WebJourney(unittest.TestCase):
     def setUp(self):
-        tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(tmp.cleanup)
-        self.path = Path(tmp.name) / 'scores.sqlite'
-        self.server = SimpleNamespace(station=Station(Store(self.path)), secure_cookie=False)
+        self.client = self.enterContext(TestClient(create_app(os.environ['BRICKSHIFT_TEST_DATABASE'], secure_cookie=False)))
+        self.station = self.client.app.state.station
 
     def req(self, path, data=None, cookie='', expected=200):
-        h=object.__new__(Handler)
-        h.path,h.server=path,self.server
-        h.command='GET' if data is None else 'POST'
-        h.request_version='HTTP/1.1'
-        h.requestline=h.command+' '+path
-        h.headers=Message()
-        h.headers['Cookie']=cookie
-        raw=json.dumps(data).encode() if data is not None else b''
-        h.headers['Content-Type']='application/json'
-        h.headers['Content-Length']=str(len(raw))
-        h.rfile,h.wfile=io.BytesIO(raw),io.BytesIO()
-        h.log_request=lambda *args:None
-        h.dispatch()
-        head,body=h.wfile.getvalue().split(b'\r\n\r\n',1)
-        self.assertEqual(int(head.split()[1]),expected,body[:250])
-        if b'Content-Encoding: gzip' in head:body=gzip.decompress(body)
-        result=json.loads(body) if b'Content-Type: application/json' in head else body
-        cookie_line=next((l for l in head.splitlines() if l.startswith(b'Set-Cookie:')),b'')
-        return result,cookie_line[12:].split(b';')[0].decode()
+        self.client.cookies.clear()
+        headers = {'Cookie': cookie} if cookie else {}
+        if path == '/api/step' and data is not None:
+            data = {'camera': CAMERA, **data}
+        response = (self.client.get(path, headers=headers) if data is None else
+                    self.client.post(path, json=data, headers=headers))
+        self.assertEqual(response.status_code, expected, response.content[:250])
+        result = response.json() if response.headers['content-type'].startswith('application/json') else response.content
+        return result, response.headers.get('set-cookie', '').split(';')[0]
 
     def test_complete_competition_journey(self):
         self.assertIsNone(self.req('/api/dashboard')[0]['user'])
@@ -49,7 +37,7 @@ class WebJourney(unittest.TestCase):
         model,_=self.req('/api/model')
         self.assertEqual(len(model['model']['meshes']),13)
         self.assertEqual(sum(g['name'].startswith('stud_') for g in model['model']['geoms']),6)
-        for endpoint in ('/','/app.js','/view.js','/cover.jpg','/style.css','/three.module.min.js'):
+        for endpoint in ('/','/app.js','/view.js','/style.css','/three.module.min.js'):
             self.assertTrue(self.req(endpoint)[0])
         with patch('sim.server.secrets.randbelow',side_effect=[30, 25]):
             run,cookie=self.req('/api/run',{})
@@ -85,7 +73,7 @@ class WebJourney(unittest.TestCase):
         self.assertEqual(again['seq'],seq)
         dash,_=self.req('/api/dashboard',cookie=cookie)
         self.assertEqual(dash['mine']['demos'],1)
-        self.assertEqual(dash['leaders'][0]['handle'],run['user']['name'])
+        self.assertIn(run['user']['name'], [row['handle'] for row in dash['leaders']])
         self.assertEqual(dash['mine']['rank'],1)
         episode,_=self.req('/api/episode/'+rid,cookie=cookie)
         self.assertEqual(len(episode['steps']),seq)
@@ -99,8 +87,7 @@ class WebJourney(unittest.TestCase):
             self.assertEqual(json.loads(f.read(rid+'.json')),episode)
         self.assertIsNone(self.req('/api/dashboard')[0]['user'])
         self.assertEqual(self.req('/api/dashboard',cookie=second)[0]['mine']['demos'],0)
-        self.assertEqual(Store(self.path).operator(cookie[5:]),run['user'])
-        self.assertEqual(Store(self.path).standings()['total'],1)
+        self.assertEqual(self.station.store.operator(cookie[5:]),run['user'])
         new,_=self.req('/api/run',{'restart':True},cookie)
         self.assertNotEqual(new['run'],rid)
         self.assertEqual(new['seq'],0)
@@ -108,7 +95,7 @@ class WebJourney(unittest.TestCase):
 
     def test_wrist_motion_and_retry(self):
         run,cookie=self.req('/api/run',{})
-        model=self.server.station.runs[self.server.station.store.operator(cookie[5:])['id']].world
+        model=self.station.runs[self.station.store.operator(cookie[5:])['id']].world
         home=model.target.copy()
         self.req('/api/step',dict(run=run['run'],seq=0,dx=100),cookie)
         np.testing.assert_array_equal(model.target,home)
@@ -135,7 +122,7 @@ class WebJourney(unittest.TestCase):
     def test_invalid_inputs_do_not_advance_the_recording(self):
         run, cookie = self.req('/api/run', {})
         frame = {'run': run['run'], 'seq': 0}
-        for invalid in ({'seq': -1}, {'seq': False}, {'seq': 0.0}, {'dy': 10**400}):
+        for invalid in ({'camera': 'invalid image'}, {'seq': -1}, {'seq': False}, {'seq': 0.0}, {'dy': 10**400}):
             with self.subTest(invalid=invalid):
                 self.req('/api/step', {**frame, **invalid}, cookie, expected=400)
         result, _ = self.req('/api/step', frame, cookie)
@@ -143,7 +130,7 @@ class WebJourney(unittest.TestCase):
 
     def test_idle_expiry_applies_even_when_no_other_player_joins(self):
         run, cookie = self.req('/api/run', {})
-        self.server.station.runs[run['user']['id']].last_seen -= IDLE_SECONDS
+        self.station.runs[run['user']['id']].last_seen -= IDLE_SECONDS
         self.req('/api/step', {'run': run['run'], 'seq': 0}, cookie, expected=409)
         replacement, _ = self.req('/api/run', {}, cookie)
         self.assertNotEqual(replacement['run'], run['run'])
@@ -155,7 +142,16 @@ class WebJourney(unittest.TestCase):
             ended, _ = self.req('/api/step', {'run': run['run'], 'seq': 0}, cookie)
             self.assertTrue(ended['expired'])
             resumed, _ = self.req('/api/run', {}, cookie)
-            self.assertEqual(resumed, {**ended, 'user': run['user']})
+            self.assertEqual(resumed, {**ended, 'user': run['user'], 'control_websocket': True})
             fresh, _ = self.req('/api/run', {'run': run['run'], 'restart': True}, cookie)
             self.assertFalse(fresh['expired'])
             self.assertEqual(fresh['seq'], 0)
+
+    def test_expired_world_releases_capacity(self):
+        self.station.capacity = 1
+        original, cookie = self.req('/api/run', {})
+        self.req('/api/run', {}, expected=503)
+        with patch('sim.server.MAX_RUN_FRAMES', 1):
+            self.req('/api/step', {'run': original['run'], 'seq': 0}, cookie)
+        replacement, _ = self.req('/api/run', {})
+        self.assertNotEqual(original['run'], replacement['run'])

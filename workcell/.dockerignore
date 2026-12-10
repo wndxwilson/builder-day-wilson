@@ -6,3 +6,6 @@ __pycache__
 tests
 *.zip
 generated_images
+sim/compiled/
+.env
+.env.*

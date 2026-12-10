@@ -15,6 +15,7 @@ REACH_SPEED = .10  # m/s in the shoulder/elbow plane
 PAN_SPEED = 1.0    # rad/s
 WRIST_SENSITIVITY = .0026  # rad per vertical mouse unit
 SCENE = Path(__file__).with_name('scene.xml')
+COMPILED = SCENE.parent / 'compiled' / mj.__version__
 
 
 def load_model(*, export_camera=False):
@@ -51,8 +52,8 @@ def load_model(*, export_camera=False):
 
 
 class Simulation:
-    def __init__(self, offset=(0., 0.)):
-        self.m = load_model()
+    def __init__(self, offset=(0., 0.), *, model=None):
+        self.m = model if model is not None else mj.MjModel.from_binary_path(str(COMPILED / 'scene.mjb'))
         self.d = mj.MjData(self.m)
         self.work = mj.MjData(self.m)
         self.site = self.m.site('fps_tip').id

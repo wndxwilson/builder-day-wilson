@@ -7,7 +7,7 @@ const clicks = []
 const touch = matchMedia('(pointer:coarse)').matches
 const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)')
 
-let render, state, run, inFlight, retry
+let render, state, run, inFlight, retry, camera
 let active = false, starting = false, saved = false, expired = false
 let seq = 0, dy = 0, capture = false, attempt = 0, lastStep = 0
 let demo = [], demoIndex = -1, demoTime = 0, lastFrame = 0
@@ -128,6 +128,7 @@ function pause() {
 
 function accept(result) {
   if (result.saved && (!saved || run !== result.run)) void refreshCollection()
+  demo = []
   run = result.run
   const seconds = Math.floor(result.elapsed || 0)
   $('timer').textContent = Math.floor(seconds / 60) + ':' + String(seconds % 60).padStart(2, '0')
@@ -136,7 +137,7 @@ function accept(result) {
   $('receipt').hidden = !result.saved
   saved = result.saved
   expired = Boolean(result.expired)
-  render(state)
+  camera = render(state, !saved && !expired)
   if (saved || expired) pause()
   else paint()
 }
@@ -188,7 +189,7 @@ $('start').onclick = toggleRun
 
 async function tick() {
   const command = retry ?? {
-    run, seq,
+    run, seq, camera,
     forward: Number(keys.has('KeyW')) - Number(keys.has('KeyS')),
     turn: Number(keys.has('KeyD')) - Number(keys.has('KeyA')),
     lift: Number(keys.has('KeyQ')) - Number(keys.has('KeyE')),
@@ -284,16 +285,15 @@ async function showDetails() {
     }))
     $('mine').textContent = dash.mine ? 'Your saved demos: '+dash.mine.demos : 'Your first saved run earns one point.'
     $('dataset').hidden = !dash.latest
-    $('member-settings').hidden = !dash.account_login
+    for (const format of ['mp4', 'parquet']) {
+      const link = $(format)
+      const episode = saved ? run : dash.latest_media && dash.latest
+      link.hidden = !episode
+      if (episode) link.href = '/api/episode/' + episode + '/' + format
+    }
   } catch (e) { $('mine').textContent = e.message }
 }
 $('help').onclick = showDetails
-$('member-settings').onclick = async () => {
-  try {
-    const {openAccount} = await import('./account.js')
-    await openAccount($('account-panel'),api)
-  } catch (e) { $('mine').textContent = e.message }
-}
 $('close-details').onclick = () => $('details').close()
 $('restart').onclick = () => { $('details').close(); $('discard').showModal() }
 $('cancel-restart').onclick = () => $('discard').close()
@@ -313,12 +313,14 @@ async function boot() {
   if (!render) return
   requestAnimationFrame(frame)
   // The pre-start motion is unscored and uses the same two cameras as the run.
-  try { demo = await api('tutorial'); paint() } catch {}
+  if (!reducedMotion.matches) {
+    try {
+      const frames = await api('tutorial')
+      if (!run) demo = frames
+      paint()
+    } catch {}
+  }
 }
 void refreshCollection()
 void boot()
-if (location.hash === '#account' || location.hash === '#leaderboard') {
-  void showDetails().then(() => {
-    if (location.hash === '#account' && !$('member-settings').hidden) $('member-settings').click()
-  })
-}
+if (location.hash === '#leaderboard') void showDetails()

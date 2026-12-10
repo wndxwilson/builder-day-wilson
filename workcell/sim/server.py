@@ -1,29 +1,25 @@
 """Serve the workcell, step each operator's MuJoCo world, and save verified placements."""
 import argparse
 import gzip
-from http.cookies import SimpleCookie
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from io import BytesIO
 import json
 from pathlib import Path
 import secrets
+import subprocess
+import sys
 from threading import Lock
 import time
-from urllib.parse import urlsplit
 import webbrowser
 
 import mujoco
 
-from sim.engine import HZ, JOINTS, Simulation
-from sim.store import Store, Problem, GUEST_SESSION_SECONDS, configured_database
+from sim.engine import COMPILED, HZ, JOINTS, Simulation
+from sim.media import RunMedia, camera_frame
+from sim.store import Problem
 
 ROOT = Path(__file__).resolve().parents[1]
 MAX_RUN_FRAMES = HZ * 600
 IDLE_SECONDS = 30 * 60
-STATIC = {'/': ('index.html','text/html'), '/style.css': ('style.css','text/css'),
-          '/app.js': ('app.js','text/javascript'), '/view.js': ('view.js','text/javascript'),
-          '/three.module.min.js': ('three.module.min.js','text/javascript'),
-          '/cover.jpg': ('cover.jpg','image/jpeg'), '/demo.mp4': ('demo.mp4','video/mp4'),
-          '/favicon.svg': ('favicon.svg','image/svg+xml')}
 
 
 def encoded(value):
@@ -53,25 +49,37 @@ def motion_input(data):
 
 
 class Run:
-    def __init__(self, handle):
+    def __init__(self, handle, world=None):
         offset = ((secrets.randbelow(41) - 30) / 1000, (secrets.randbelow(61) - 25) / 1000)
-        self.world = world = Simulation(offset)
+        if world is None:
+            world = Simulation(offset)
+        else:
+            world.reset(offset)
+        self.media = None
+        self.world = world
+        self.final_state = None
+        self.expired = False
         self.id = secrets.token_hex(16)
         self.lock = Lock()
         self.last_seen = time.monotonic()
         self.saved = False
         self.discarded = False
-        self.record = dict(schema='brickshift.episode.v1', episode_id=self.id, task='SO-101 place brick in bin', operator=handle,
+        header = dict(schema='brickshift.episode.v1', episode_id=self.id, task='SO-101 place brick in bin', operator=handle,
                            engine='MuJoCo', engine_version=mujoco.__version__, hz=HZ,
                            joints=list(JOINTS), angle_unit='rad', length_unit='m',
                            brick_quaternion='wxyz', grasp='proximity-assisted weld',
-                           bin_xyz=world.d.xpos[world.bin].tolist(), initial=observation(world), steps=[])
+                           bin_xyz=world.d.xpos[world.bin].tolist(), initial=observation(world))
+        self.payload = BytesIO()
+        self.writer = gzip.GzipFile(fileobj=self.payload, mode='wb', compresslevel=3, mtime=0)
+        self.writer.write(encoded(header)[:-1] + b',"steps":[')
         self.seq = 0
 
     def response(self, state=None):
-        return dict(run=self.id, seq=self.seq, elapsed=len(self.record['steps']) / HZ,
-                    state=self.world.state() if state is None else state, saved=self.saved,
-                    expired=self.seq >= MAX_RUN_FRAMES and not self.world.won)
+        if self.discarded:
+            raise Problem(409, 'A different run is open. Resume to reconnect.')
+        return dict(run=self.id, seq=self.seq, elapsed=self.seq / HZ,
+                    state=state or self.final_state or self.world.state(), saved=self.saved,
+                    expired=self.expired)
 
     def step(self, data, store, user):
         with self.lock:
@@ -84,34 +92,72 @@ class Run:
             seq = data.get('seq')
             if type(seq) is not int or seq < 0:
                 raise Problem(400, 'Send a non-negative integer frame number.')
-            if self.saved or seq == self.seq - 1:
+            if self.saved:
+                return self.response()
+            if self.final_state and self.final_state['won'] and seq in (self.seq - 1, self.seq):
+                return self.save(store, user)
+            if seq == self.seq - 1:
                 return self.response()
             if seq != self.seq:
                 raise Problem(409, 'This run changed. Resume to reconnect.')
-            state = None
-            if not self.world.won:
-                if self.seq >= MAX_RUN_FRAMES:
-                    raise Problem(409,'The ten-minute run has ended. Start a fresh recording.')
-                motion = motion_input(data)
-                state = self.world.step({**motion, 'dt': 1 / HZ})
-                self.record['steps'].append(dict(
-                    t=round((seq + 1) / HZ, 2), input=motion,
-                    action=self.world.d.ctrl.round(7).tolist(), observation=observation(self.world),
-                ))
-            if self.world.won:
-                self.record['success'] = True
-                store.save(self.id,user,self.record)
-                self.saved = True
-            self.seq = len(self.record['steps'])
+            if self.seq >= MAX_RUN_FRAMES:
+                raise Problem(409, 'The ten-minute run has ended. Start a fresh recording.')
+            motion = motion_input(data)
+            frame = camera_frame(data.get('camera'))
+            before = observation(self.world)
+            if self.media is None:
+                self.media = RunMedia()
+            state = self.world.step({**motion, 'dt': 1 / HZ})
+            sample = dict(t=round((seq + 1) / HZ, 2), input=motion,
+                          action=self.world.d.ctrl.round(7).tolist(), observation=observation(self.world))
+            try:
+                self.media.append(seq, frame, before, sample['action'], motion)
+                if state['won']:
+                    self.media.finish()
+            except (OSError, ValueError) as exc:
+                self.discarded = True
+                self.close()
+                raise Problem(503, 'Could not record this frame. Start a fresh run.') from exc
+            if self.seq:
+                self.writer.write(b',')
+            self.writer.write(encoded(sample))
+            self.seq += 1
+            if state['won'] or self.seq >= MAX_RUN_FRAMES:
+                self.expired = not state['won']
+                self.final_state = state
+                self.world = None
+                self.writer.write(b'],"success":true}' if state['won'] else b']}')
+                self.writer.close()
+                if state['won']:
+                    return self.save(store, user)
+                self.close()
             return self.response(state)
+
+    def save(self, store, user):
+        store.insert_episode(self.id, user, self.seq, self.payload.getvalue(), self.media)
+        self.saved = True
+        self.close()
+        return self.response()
+
+    def close(self):
+        self.writer.close()
+        self.payload.close()
+        if self.media is not None:
+            self.media.close()
+            self.media = None
+        self.world = None
 
 
 class Station:
-    def __init__(self, store, capacity=12):
+    def __init__(self, store, capacity=3):
         self.capacity = capacity
         self.store = store
-        preview = Simulation()
-        self.model = gzip.compress(encoded(dict(model=preview.geometry(), state=preview.state())), compresslevel=3)
+        outputs = [COMPILED / name for name in ('scene.mjb', 'model.json.gz', 'tutorial.json.gz')]
+        sources = [ROOT / 'scripts/tutorial.py', ROOT / 'sim/engine.py', ROOT / 'sim/scene.xml',
+                   ROOT / 'sim/model/so101_new_calib.xml', *(ROOT / 'sim/model/assets').glob('*.stl')]
+        if (not all(path.is_file() for path in outputs)
+                or min(path.stat().st_mtime for path in outputs) < max(path.stat().st_mtime for path in sources)):
+            subprocess.run([sys.executable, '-m', 'scripts.tutorial'], cwd=ROOT, check=True)
         self.runs = {}
         self.lock = Lock()
 
@@ -119,24 +165,40 @@ class Station:
         guest_token = None
         with self.lock:
             now = time.monotonic()
-            self.runs = {uid: r for uid, r in self.runs.items() if now - r.last_seen < IDLE_SECONDS}
+            for uid, idle in list(self.runs.items()):
+                if now - idle.last_seen >= IDLE_SECONDS:
+                    with idle.lock:
+                        if now - idle.last_seen >= IDLE_SECONDS:
+                            idle.discarded = True
+                            idle.close()
+                            del self.runs[uid]
             run = self.runs.get(user['id']) if user else None
-            if not run or (restart and expected_run in (None, run.id)):
+            if not run or run.discarded or (restart and expected_run in (None, run.id)):
                 if not run and len(self.runs) >= self.capacity:
-                    completed = next((uid for uid, other in self.runs.items() if other.saved), None)
+                    completed = next((uid for uid, other in self.runs.items() if other.saved or other.expired), None)
                     if completed is None:
                         raise Problem(503, 'All workcells are occupied. Try again in a few minutes.')
                     del self.runs[completed]
                 if user is None:
                     user, guest_token = self.store.create_guest()
-                replacement = Run(user['name'])
                 if run:
                     with run.lock:
+                        replacement = Run(user['name'], run.world)
                         run.discarded = True
-                run = replacement
+                        run.close()
+                        run = replacement
+                else:
+                    run = Run(user['name'])
                 self.runs[user['id']] = run
             run.last_seen = time.monotonic()
             return run, user, guest_token
+
+    def close(self):
+        with self.lock:
+            for run in self.runs.values():
+                with run.lock:
+                    run.close()
+            self.runs.clear()
 
     def current(self, user, run_id):
         with self.lock:
@@ -150,107 +212,23 @@ class Station:
         return run.step(payload, self.store, user['id'])
 
 
-class Handler(BaseHTTPRequestHandler):
-    def reply(self,status,body,kind='application/json',headers=()):
-        self.send_response(status)
-        self.send_header('Content-Type',kind)
-        self.send_header('Content-Length',str(len(body)))
-        self.send_header('Cache-Control','no-store' if kind=='application/json' else 'no-cache')
-        self.send_header('X-Content-Type-Options','nosniff')
-        for key,value in headers:
-            self.send_header(key,value)
-        self.end_headers()
-        self.wfile.write(body)
-
-    def handle_api(self):
-        path = urlsplit(self.path).path
-        s = self.server.station
-        jar = SimpleCookie()
-        jar.load(self.headers.get('Cookie',''))
-        token = jar['bsid'].value if 'bsid' in jar else ''
-        if self.command == 'GET':
-            if path in STATIC:
-                file,kind = STATIC[path]
-                return self.reply(200,(ROOT/'web'/file).read_bytes(),kind)
-            if path == '/api/tutorial':
-                return self.reply(200,(ROOT/'web/tutorial.json.gz').read_bytes(),headers=[('Content-Encoding','gzip')])
-            if path == '/api/model':
-                return self.reply(200,s.model,headers=[('Content-Encoding','gzip')])
-            user = s.store.operator(token)
-            uid = user['id'] if user else None
-            if path=='/api/dashboard':
-                return self.reply(200,encoded(dict(user=user,**s.store.standings(uid))))
-            if path=='/api/dataset' and uid:
-                return self.reply(200,s.store.export(uid),'application/zip',
-                                  [('Content-Disposition','attachment; filename="brickshift-demos.zip"')])
-            if path.startswith('/api/episode/') and uid:
-                eid = path.split('/')[-1]
-                blob = s.store.download(uid,eid)
-                return self.reply(200,blob,headers=[('Content-Disposition',f'attachment; filename="brickshift-{eid}.json"')])
-            raise Problem(404,'Page unavailable.')
-        origin = self.headers.get('Origin')
-        if origin and urlsplit(origin).netloc != self.headers.get('Host'):
-            raise Problem(403,'Open the workcell on its own website.')
-        n = int(self.headers.get('Content-Length','0'))
-        if not 0<n<=4096 or self.headers.get_content_type()!='application/json':
-            raise Problem(400,'Invalid request.')
-        data = json.loads(self.rfile.read(n))
-        if not isinstance(data,dict):
-            raise Problem(400,'Invalid request.')
-        user = s.store.operator(token) if token else None
-        if path=='/api/run':
-            run, user, guest_token = s.get_run(user, data.get('restart') is True, data.get('run'))
-            headers = []
-            if guest_token:
-                cookie = f'bsid={guest_token}; Path=/; HttpOnly; SameSite=Strict; Max-Age={GUEST_SESSION_SECONDS}'
-                if self.server.secure_cookie:
-                    cookie += '; Secure'
-                headers.append(('Set-Cookie',cookie))
-            with run.lock:
-                snapshot = dict(user=user, **run.response())
-            return self.reply(200, encoded(snapshot), headers=headers)
-        if path=='/api/step':
-            if not user:
-                raise Problem(401,'Allow site cookies and start a new run to continue.')
-            return self.reply(200, encoded(s.step(user, data)))
-        raise Problem(404,'Page unavailable.')
-
-    def dispatch(self):
-        try:
-            self.handle_api()
-        except Problem as exc:
-            self.reply(exc.status,encoded({'error':str(exc)}))
-        except (ValueError,UnicodeError):
-            self.reply(400,b'{"error":"Invalid request."}')
-        except (BrokenPipeError,ConnectionResetError):
-            pass
-
-    do_GET = do_POST = dispatch
-
-    def log_request(self,code='-',size='-'):
-        if isinstance(code,int) and code>=400:
-            super().log_request(code,size)
-
-
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--host',default='127.0.0.1')
     parser.add_argument('--port',default=8040,type=int)
-    parser.add_argument('--database',default=configured_database())
+    parser.add_argument('--database')
     parser.add_argument('--open',action='store_true')
     parser.add_argument('--secure-cookie',action='store_true')
     args = parser.parse_args()
-    with ThreadingHTTPServer((args.host,args.port),Handler) as server:
-        server.station = Station(Store(args.database))
-        server.secure_cookie = args.secure_cookie
-        url = f'http://{args.host}:{server.server_port}/'
-        print(f'Brickshift is ready at {url}',flush=True)
+    import uvicorn
+    from sim.asgi import create_app
+    config = uvicorn.Config(create_app(args.database, secure_cookie=args.secure_cookie),
+                            host=args.host, port=args.port, ws_max_size=131072, access_log=False)
+    with config.bind_socket() as sock:
+        sock.listen()
         if args.open:
-            webbrowser.open(url)
-        try:
-            server.serve_forever()
-        except KeyboardInterrupt:
-            pass
+            webbrowser.open(f'http://{args.host}:{sock.getsockname()[1]}/')
+        uvicorn.Server(config).run(sockets=[sock])
 
 
 if __name__=='__main__':

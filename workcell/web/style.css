@@ -56,8 +56,6 @@ dd, #mine { color: var(--muted); }
 .close { position: absolute; top: 8px; right: 8px; background: none; border: 0; font-size: 23px; }
 .links { flex-wrap: wrap; margin-top: 14px; }
 .links a { color: #17594a; }
-#account-panel label, #account-panel input { display: block; }
-#account-panel input { width: 100%; margin: 4px 0 8px; }
 @media (max-width: 550px) {
   .identity img { width: 28px; height: 28px; }
   .identity h1 { font-size: 18px; }

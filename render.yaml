@@ -8,6 +8,8 @@ services:
     plan: free
     healthCheckPath: /healthz
     envVars:
+      - key: SUPABASE_DB_URL
+        sync: false
       - key: COOKIE_SECURE
         value: "true"
       - key: WORKCELL_CAPACITY

@@ -1,32 +1,36 @@
-"""Hosted Brickshift website. One process owns live worlds. SQLite stores accounts and recordings."""
-from collections import deque
+"""Hosted Brickshift website. One process owns the live worlds."""
 from contextlib import asynccontextmanager
 import json
 import os
-from threading import Lock
+from tempfile import TemporaryFile
 import time
 from urllib.parse import urlsplit
 
 from fastapi import FastAPI, Request, Response, WebSocket, WebSocketDisconnect
-from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
+from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
+from starlette.background import BackgroundTask
 from starlette.concurrency import run_in_threadpool
 
+from sim.engine import COMPILED
 from sim.server import ROOT, Station
-from sim.members import session
-from sim.store import Problem, Store, GUEST_SESSION_SECONDS, configured_database
+from sim.store import FORMATS, Problem, Store, GUEST_SESSION_SECONDS, configured_database
 
 
 def create_app(database=None, secure_cookie=None):
     secure = os.getenv('COOKIE_SECURE','true').lower() == 'true' if secure_cookie is None else secure_cookie
 
-    attempts, lock = {}, Lock()
-
     @asynccontextmanager
     async def lifespan(app):
         store = await run_in_threadpool(Store, database or configured_database())
-        app.state.station = await run_in_threadpool(Station, store, int(os.getenv('WORKCELL_CAPACITY', '3')))
-        yield
+        try:
+            app.state.station = await run_in_threadpool(Station, store, int(os.getenv('WORKCELL_CAPACITY', '3')))
+            try:
+                yield
+            finally:
+                await run_in_threadpool(app.state.station.close)
+        finally:
+            await run_in_threadpool(store.close)
 
     app = FastAPI(title='Brickshift', docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan)
 
@@ -46,7 +50,8 @@ def create_app(database=None, secure_cookie=None):
                 size = int(request.headers.get('content-length','-1'))
             except ValueError:
                 size = -1
-            if not 0 < size <= 4096:
+            limit = 131072 if request.url.path == '/api/step' else 4096
+            if not 0 < size <= limit:
                 return JSONResponse({'error':'Invalid request size.'},status_code=413)
         response = await call_next(request)
         response.headers['X-Content-Type-Options'] = 'nosniff'
@@ -59,62 +64,29 @@ def create_app(database=None, secure_cookie=None):
         token = request.cookies.get('bsid','')
         user = request.app.state.station.store.operator(token) if token else None
         if required and not user:
-            raise Problem(401,'Allow site cookies and start a new run to continue.')
+            raise Problem(401,'Start a run in this browser to continue.')
         return user
-
-    @app.get('/account.html')
-    def legacy_account():
-        return RedirectResponse('/#account')
 
     @app.get('/healthz')
     def health(request: Request):
         with request.app.state.station.store.db() as db:
-            db.execute('SELECT 1')
+            db.execute('SELECT id FROM episodes LIMIT 1')
         return {'status':'ready'}
 
     @app.get('/api/model')
-    def model(request: Request):
-        return Response(request.app.state.station.model,media_type='application/json',
+    def model():
+        return FileResponse(COMPILED/'model.json.gz',media_type='application/json',
                         headers={'Content-Encoding':'gzip','Cache-Control':'public, max-age=600'})
 
     @app.get('/api/tutorial')
     def tutorial():
-        return FileResponse(ROOT/'web/tutorial.json.gz',media_type='application/json',
+        return FileResponse(COMPILED/'tutorial.json.gz',media_type='application/json',
                             headers={'Content-Encoding':'gzip'})
 
     @app.get('/api/dashboard')
     def dashboard(request: Request):
         user = operator(request,False)
-        return dict(user=user,account_login=True,**request.app.state.station.store.standings(user['id'] if user else None))
-
-    @app.post('/api/signup')
-    @app.post('/api/login')
-    def member(request: Request, payload: dict, response: Response):
-        address = request.client.host if request.client else 'local'
-        now = time.monotonic()
-        with lock:
-            if len(attempts)>1000:
-                for key in [key for key,times in attempts.items() if times[-1]<now-60]:
-                    del attempts[key]
-            times = attempts.setdefault(address,deque())
-            while times and times[0]<now-60:
-                times.popleft()
-            if len(times)>=12:
-                raise Problem(429,'Too many account attempts. Try again in one minute.')
-            times.append(now)
-        store = request.app.state.station.store
-        token = session(store,payload.get('handle'),payload.get('password'),request.url.path.endswith('/signup'),
-                        request.cookies.get('bsid',''))
-        response.set_cookie('bsid',token,max_age=604800,secure=secure,httponly=True,samesite='strict')
-        return store.operator(token)
-
-    @app.post('/api/logout')
-    def logout(request: Request, response: Response):
-        store = request.app.state.station.store
-        with store.db() as db:
-            db.execute('DELETE FROM sessions WHERE token=?',(store.key(request.cookies.get('bsid','')),))
-        response.delete_cookie('bsid',secure=secure,httponly=True,samesite='strict')
-        return {}
+        return dict(user=user,**request.app.state.station.store.standings(user['id'] if user else None))
 
     @app.post('/api/run')
     def run(request: Request, payload: dict, response: Response):
@@ -149,7 +121,7 @@ def create_app(database=None, secure_cookie=None):
         try:
             while True:
                 raw = await socket.receive_text()
-                if len(raw)>4096:
+                if len(raw)>131072:
                     await socket.close(code=1009)
                     return
                 if time.monotonic()-checked >= 10:
@@ -174,13 +146,34 @@ def create_app(database=None, secure_cookie=None):
     def episode(request: Request, episode: str):
         data = request.app.state.station.store.download(operator(request)['id'],episode)
         return Response(data,media_type='application/json',headers={
-            'Content-Disposition':f'attachment; filename="brickshift-{episode}.json"'})
+            'Content-Encoding':'gzip', 'Content-Disposition':f'attachment; filename="brickshift-{episode}.json"'})
+
+    def file_download(write, filename, media_type):
+        output = TemporaryFile()
+        try:
+            write(output)
+            output.seek(0)
+            return StreamingResponse(iter(lambda: output.read(64 * 1024), b''), media_type=media_type,
+                                     headers={'Content-Disposition': f'attachment; filename="{filename}"'},
+                                     background=BackgroundTask(output.close))
+        except BaseException:
+            output.close()
+            raise
+
+    @app.get('/api/episode/{episode}/{kind}')
+    def artifact(request: Request, episode: str, kind: str):
+        if kind not in FORMATS:
+            raise Problem(404, 'Unknown recording format.')
+        user = operator(request)['id']
+        store = request.app.state.station.store
+        return file_download(lambda out: store.copy_artifact(user, episode, kind, out),
+                             f'brickshift-{episode}.{kind}', FORMATS[kind])
 
     @app.get('/api/dataset')
     def dataset(request: Request):
-        data = request.app.state.station.store.export(operator(request)['id'])
-        return Response(data,media_type='application/zip',headers={
-            'Content-Disposition':'attachment; filename="brickshift-demos.zip"'})
+        user = operator(request)['id']
+        store = request.app.state.station.store
+        return file_download(lambda out: store.export(out, user), 'brickshift-demos.zip', 'application/zip')
 
     app.mount('/',StaticFiles(directory=ROOT/'web',html=True),name='playroom')
     return app

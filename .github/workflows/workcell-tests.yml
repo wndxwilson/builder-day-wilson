@@ -8,6 +8,13 @@ permissions:
 jobs:
   test:
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: ci-local-only
+        ports: ['5432:5432']
+        options: --health-cmd pg_isready --health-interval 5s --health-timeout 5s --health-retries 10
     defaults:
       run:
         working-directory: workcell
@@ -19,3 +26,5 @@ jobs:
       - run: pip install -r requirements-web.txt httpx
       - run: python scripts/fetch_assets.py && python -m scripts.tutorial
       - run: python -m unittest discover -s tests -v
+        env:
+          BRICKSHIFT_TEST_DATABASE: postgresql://postgres:ci-local-only@localhost:5432/postgres?sslmode=disable

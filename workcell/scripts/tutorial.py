@@ -2,7 +2,10 @@
 import gzip
 import json
 from pathlib import Path
-from sim.engine import HZ, Simulation
+from tempfile import TemporaryDirectory
+
+import mujoco
+from sim.engine import COMPILED, HZ, Simulation, load_model
 
 STEPS = [
     (12, {}, 'Start above the table with the jaws open.'),
@@ -22,17 +25,24 @@ STEPS = [
 
 
 def main():
-    world = Simulation()
-    frames = []
-    for count, command, caption in STEPS:
-        for _ in range(count):
-            state = world.step({**command, 'dt': 1 / HZ})
-            frames.append({'state': state, 'caption': caption})
-    if not world.won:
-        raise RuntimeError('The built-in tutorial must complete a real placement')
-    target = Path(__file__).resolve().parents[1] / 'web/tutorial.json.gz'
-    payload = json.dumps(frames, separators=(',', ':')).encode()
-    target.write_bytes(gzip.compress(payload, compresslevel=9, mtime=0))
+    world = Simulation(model=load_model())
+    preview = {'model': world.geometry(), 'state': world.state()}
+    COMPILED.mkdir(parents=True, exist_ok=True)
+    with TemporaryDirectory(dir=COMPILED) as temp:
+        staged = Path(temp)
+        mujoco.mj_saveModel(world.m, str(staged / 'scene.mjb'))
+        frames = []
+        for count, command, caption in STEPS:
+            for _ in range(count):
+                state = world.step({**command, 'dt': 1 / HZ})
+                frames.append({'state': state, 'caption': caption})
+        if not world.won:
+            raise RuntimeError('The built-in tutorial must complete a real placement')
+        for name, value in [('model.json.gz', preview), ('tutorial.json.gz', frames)]:
+            with gzip.open(staged / name, 'wt', compresslevel=6) as output:
+                json.dump(value, output, separators=(',', ':'))
+        for path in staged.iterdir():
+            path.replace(COMPILED / path.name)
 
 
 if __name__ == '__main__':

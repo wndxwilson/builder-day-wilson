@@ -1,7 +1,11 @@
 import * as T from './three.module.min.js'
 
 function unpack(b64, Type) {
-  return new Type(Uint8Array.from(atob(b64), c => c.charCodeAt(0)).buffer)
+  if (Uint8Array.fromBase64) return new Type(Uint8Array.fromBase64(b64).buffer)
+  const binary = atob(b64)
+  const bytes = new Uint8Array(binary.length)
+  for (let i = 0; i < bytes.length; i++) bytes[i] = binary.charCodeAt(i)
+  return new Type(bytes.buffer)
 }
 function transform(matrix, a) {
   matrix.set(a[3],a[4],a[5],a[0], a[6],a[7],a[8],a[1], a[9],a[10],a[11],a[2], 0,0,0,1)
@@ -120,7 +124,11 @@ export function createView(host, inset, model) {
   observer.observe(host)
   observer.observe(inset)
   resize()
-  return state => {
+  const cameraCanvas = document.createElement('canvas')
+  cameraCanvas.width = 320
+  cameraCanvas.height = 180
+  const cameraContext = cameraCanvas.getContext('2d', {alpha: false})
+  return (state, capture = false) => {
     hasPose = true
     state.geoms.forEach((pose, i) => {
       transform(parts[i].matrix, pose)
@@ -129,5 +137,13 @@ export function createView(host, inset, model) {
     transform(wrist.matrix, state.camera)
     wrist.matrixWorldNeedsUpdate = true
     draw()
+    if (capture) {
+      const source = renderer.domElement
+      const scale = Math.min(320 / source.width, 180 / source.height)
+      const w = Math.round(source.width * scale), h = Math.round(source.height * scale)
+      cameraContext.fillRect(0, 0, 320, 180)
+      cameraContext.drawImage(source, (320-w)/2, (180-h)/2, w, h)
+      return cameraCanvas.toDataURL('image/jpeg', 0.72).split(',')[1]
+    }
   }
 }
