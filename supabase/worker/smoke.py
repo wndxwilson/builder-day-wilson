@@ -106,6 +106,31 @@ def main():
         backend.review()
         assert rpc("submit_run", {"p_id":third}, token=token).json() == "rejected"
         assert rpc("leaderboard").json()["total"] == 2
+    from sim.contributions import queue_recording
+    from sim.server import Run
+    from sim.store import Store, Problem
+    from prepare import prepare
+    with tempfile.TemporaryDirectory() as tmp:
+        local = Store(Path(tmp) / "game.sqlite")
+        guest, _ = local.create_guest()
+        game = Run("LocalPilot", hz=30)
+        for i in range(3):
+            game.step({"seq":i}, local, guest["id"])
+        # The game physics tests cover the win condition. This fixture exercises its saved shape.
+        game.record["success"] = True
+        local.save(game.id,guest["id"],game.record)
+        os.environ.update(SUPABASE_URL=URL,SUPABASE_PUBLISHABLE_KEY=ANON,SUPABASE_SECRET_KEY=ADMIN)
+        try:
+            queue_recording(local,guest["id"]+1,game.id,"Bearer "+token)
+        except Problem as error:
+            assert error.status == 404
+        else:
+            raise AssertionError("A different browser session could submit the recording.")
+        receipt = queue_recording(local,guest["id"],game.id,"Bearer "+token)
+        assert receipt == queue_recording(local,guest["id"],game.id,"Bearer "+token)
+        prepare(backend)
+        backend.review()
+        assert rpc("leaderboard",token=token).json()["mine"]["demos"] == 2
     print("Verified auth, private media, validation, owner isolation, retry safety, and shared ranks.")
 
 

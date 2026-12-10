@@ -1,6 +1,8 @@
 import {createClient} from 'https://esm.sh/@supabase/supabase-js@2.49.1'
 const el = id => document.getElementById(id)
 let client, session
+const candidate = new URLSearchParams(location.search).get('run')
+if (candidate && /^[0-9a-f]{32}$/.test(candidate)) sessionStorage.setItem('brickshift-contribution-run',candidate)
 async function checked(request) {
   const {data, error} = await request
   if (error) throw error
@@ -21,6 +23,7 @@ async function reload() {
   el('session').textContent = session ? 'Sign out' : 'Sign in with Google'
   el('runs').hidden = el('profile').hidden = !session
   el('status').textContent = ''
+  el('send-run').hidden = !session || !sessionStorage.getItem('brickshift-contribution-run')
   if (!session) { el('history').replaceChildren(); el('handle').value = ''; return }
   const profile = await checked(client.from('brickshift_profiles').select('handle').maybeSingle())
   el('handle').value = profile?.handle || ''
@@ -41,7 +44,13 @@ async function reload() {
     }
     return li
   }))
-  if (!rows.length) el('history').textContent = 'No staged recordings yet.'
+  const queue = await checked(client.from('brickshift_captures').select('id,finished_at,error').order('created_at',{ascending:false}).limit(100))
+  for (const job of queue.filter(job => !rows.some(row => row.id === job.id))) {
+    const li = document.createElement('li')
+    li.textContent = job.error || 'Preparing your camera recordings…'
+    el('history').prepend(li)
+  }
+  if (!rows.length && !queue.length) el('history').textContent = 'No submissions yet.'
 }
 el('profile').querySelector('form').onsubmit = async e => {
   e.preventDefault()
@@ -57,6 +66,20 @@ el('session').onclick = async () => {
     if (session) { await checked(client.auth.signOut()); await reload() }
     else await checked(client.auth.signInWithOAuth({provider:'google',options:{redirectTo:location.origin+'/contributions.html'}}))
   } catch (error) { onError(error) }
+}
+el('send-run').onclick = async () => {
+  el('send-run').disabled = true
+  try {
+    const response = await fetch('/api/contributions/queue', {method:'POST',
+      headers:{'Content-Type':'application/json', Authorization:'Bearer '+session.access_token},
+      body:JSON.stringify({run:sessionStorage.getItem('brickshift-contribution-run')})})
+    const result = await response.json()
+    if (!response.ok) throw new Error(result.error || 'Unable to submit.')
+    sessionStorage.removeItem('brickshift-contribution-run')
+    history.replaceState(null,'','/contributions.html')
+    await reload()
+    el('status').textContent = 'Recording submitted. Refresh to see validation and rank.'
+  } catch (error) { onError(error) } finally { el('send-run').disabled = false }
 }
 el('refresh').onclick = () => client && reload().catch(onError)
 try {

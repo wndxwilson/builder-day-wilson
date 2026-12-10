@@ -19,7 +19,8 @@ jobs:
       - uses: supabase/setup-cli@v1
         with:
           version: 2.72.8
-      - run: pip install -r supabase/worker/requirements.txt numpy
+      - run: pip install -r supabase/worker/requirements.txt -r workcell/requirements-web.txt
+      - run: python workcell/scripts/fetch_assets.py
       - run: supabase start -x studio,imgproxy,logflare,vector,realtime,edge-runtime,supavisor
       - name: Exercise the local API with disposable users
         shell: bash
@@ -27,6 +28,6 @@ jobs:
           set -a
           source <(supabase status -o env)
           set +a
-          python supabase/worker/smoke.py
+          MUJOCO_GL=egl PYTHONPATH=workcell python supabase/worker/smoke.py
       - if: always()
         run: supabase stop --no-backup

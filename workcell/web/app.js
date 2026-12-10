@@ -285,6 +285,7 @@ async function showDetails() {
     $('mine').textContent = dash.mine ? 'Your saved demos: '+dash.mine.demos : 'Your first saved run earns one point.'
     $('dataset').hidden = !dash.latest
     $('contributions').hidden = !dash.contributions
+    $('contributions').href = dash.latest ? '/contributions.html?run=' + encodeURIComponent(dash.latest) : '/contributions.html'
     $('member-settings').hidden = !dash.account_login
   } catch (e) { $('mine').textContent = e.message }
 }

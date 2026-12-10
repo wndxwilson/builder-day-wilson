@@ -10,8 +10,12 @@ From the repository root, run `supabase start` with Docker running. First startu
 
 1. Choose the Brickshift Supabase project. Run `supabase login`, `supabase link --project-ref <ref>`, `supabase db push --dry-run`, then `supabase db push` from the repository root. This migration creates the profiles, runs, policies, functions, and two private buckets. It leaves existing SQLite records in place.
 2. In Supabase Authentication → URL Configuration, set Site URL to the deployed workcell origin and add its exact `/contributions.html` URL to Redirect URLs. In Google Cloud create a Web OAuth client with `https://<ref>.supabase.co/auth/v1/callback` as an authorized redirect URI. Enable Google in Supabase Authentication → Providers and enter its client ID and secret. For local Google sign-in, configure the local Supabase callback in Google, set the two variables referenced in `config.toml`, enable that provider locally, and restart the local stack. [Google sign-in](https://supabase.com/docs/guides/auth/social-login/auth-google)
-3. Set `SUPABASE_URL` and `SUPABASE_PUBLISHABLE_KEY` on the workcell host. Its **Controls and runs → Dataset contributions** link then opens Google sign-in, handle setup, the player's own submissions, and public standings. Put the server secret in `SUPABASE_SECRET_KEY` on the trusted recorder/validator. Keep it out of client code. [API keys](https://supabase.com/docs/guides/api/api-keys)
-4. Install Python 3.12 and `pip install -r supabase/worker/requirements.txt` on the worker. Point it at the same project. Schedule `python supabase/worker/recordings.py review` on the worker. Each invocation checks up to 50 pending runs. A network failure leaves that submission available for retry.
+3. Set `SUPABASE_URL`, `SUPABASE_PUBLISHABLE_KEY`, and the server-only `SUPABASE_SECRET_KEY` on the workcell host. Its **Controls and runs → Dataset contributions** link then opens Google sign-in, handle setup, the player's own submissions, and public standings. Only the URL and publishable key go to the browser. The server authenticates the contributor and checks that their browser session owns the completed run. [API keys](https://supabase.com/docs/guides/api/api-keys)
+4. Build the renderer/validator from the repository root with `docker build -f supabase/worker/Dockerfile -t brickshift-worker .`. Set `SUPABASE_URL` and `SUPABASE_SECRET_KEY` in its deployment environment and run the image. The worker renders queued recordings and reviews newly staged files every ten seconds. A scheduler can run the image with `python supabase/worker/recordings.py process` for a single pass instead.
+
+## Play and submit
+
+A configured workcell records new attempts at 30 Hz. Complete a placement, open **Controls and runs → Dataset contributions**, sign in, save a unique handle, then click **Submit this recording**. The app uploads the verified numerical source to private storage before acknowledging the submission. The worker renders both cameras from the recorded pre-action poses, writes Parquet and MP4, validates the stored artifacts, and awards the point. Refresh the contributions page to see the outcome. To export 30 Hz episodes using the existing workcell exporter, pass `--format lerobot --fps 30`.
 
 ## Recorder contract
 
@@ -29,9 +33,9 @@ python supabase/worker/recordings.py stage /path/to/verified-run \
   --owner "$CONTRIBUTOR_UUID" --run "$RUN_UUID" --scene "$SCENE_VERSION" --frames "$FRAME_COUNT"
 ```
 
-The stage command validates the files, registers their SHA-256 hashes, then writes immutable objects under `brickshift-recordings/<user-uuid>/<run-uuid>/`. Retrying with identical files is safe. Use this entry point from a trusted recorder or export process. Browser sign-in alone does not associate a legacy SQLite account or turn an old recording into a qualifying run.
+The stage command validates the files, registers their SHA-256 hashes, then writes immutable objects under `brickshift-recordings/<user-uuid>/<run-uuid>/`. Retrying with identical files is safe. The included worker handles submissions from the game; a separate trusted recorder may use this command directly. Browser sign-in alone does not associate a legacy SQLite account or turn an old recording into a qualifying run.
 
-The player chooses **Submit run**. Submission checks ownership and complete uploads. The worker reads the stored bytes, verifies checksums, timestamps, dimensions and lengths, then accepts or rejects the run. Each accepted run earns one point. Equal counts share rank. The SQL function returns the top 50 plus the caller's own standing.
+For directly staged recordings, the player chooses **Submit run**. Submission checks ownership and complete uploads. The worker reads the stored bytes, verifies checksums, timestamps, dimensions and lengths, then accepts or rejects the run. Each accepted run earns one point. Equal counts share rank. The SQL function returns the top 50 plus the caller's own standing.
 
 The separate private `brickshift-datasets` bucket is for completed LeRobot v3 export snapshots, including the writer-generated metadata, Parquet and MP4 shards. Staging files are per episode. A training release must be packed with the LeRobot writer and tested with its reader before publication. [LeRobot v3 format](https://huggingface.co/docs/lerobot/lerobot-dataset-v3)
 

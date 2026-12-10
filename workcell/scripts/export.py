@@ -13,6 +13,7 @@ def main():
     parser.add_argument('--format', choices=('raw', 'lerobot'), default='raw')
     parser.add_argument('--repo-id', default='brickshift/so101-sim', help='Local LeRobot dataset identifier.')
     parser.add_argument('--state-only', action='store_true', help='Export LeRobot without rendering camera videos.')
+    parser.add_argument('--fps', type=int, choices=(25,30), default=25, help='Sampling rate for a LeRobot export.')
     args = parser.parse_args()
     if args.state_only and args.format != 'lerobot':
         parser.error('--state-only requires --format lerobot.')
@@ -33,7 +34,7 @@ def main():
         else:
             from scripts.lerobot_export import export
 
-            export(store, staged, args.repo_id, cameras=not args.state_only)
+            export(store, staged, args.repo_id, cameras=not args.state_only, fps=args.fps)
         if args.output.exists():
             parser.error('The output path already exists.')
         staged.rename(args.output)

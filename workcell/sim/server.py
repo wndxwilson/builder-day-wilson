@@ -53,7 +53,8 @@ def motion_input(data):
 
 
 class Run:
-    def __init__(self, handle):
+    def __init__(self, handle, hz=HZ):
+        self.hz = hz
         offset = ((secrets.randbelow(41) - 30) / 1000, (secrets.randbelow(61) - 25) / 1000)
         self.world = world = Simulation(offset)
         self.id = secrets.token_hex(16)
@@ -62,16 +63,20 @@ class Run:
         self.saved = False
         self.discarded = False
         self.record = dict(schema='brickshift.episode.v1', episode_id=self.id, task='SO-101 place brick in bin', operator=handle,
-                           engine='MuJoCo', engine_version=mujoco.__version__, hz=HZ,
+                           engine='MuJoCo', engine_version=mujoco.__version__, hz=self.hz,
                            joints=list(JOINTS), angle_unit='rad', length_unit='m',
                            brick_quaternion='wxyz', grasp='proximity-assisted weld',
                            bin_xyz=world.d.xpos[world.bin].tolist(), initial=observation(world), steps=[])
         self.seq = 0
 
+    @property
+    def frame_limit(self):
+        return MAX_RUN_FRAMES if self.hz == HZ else self.hz * 600
+
     def response(self, state=None):
-        return dict(run=self.id, seq=self.seq, elapsed=len(self.record['steps']) / HZ,
+        return dict(run=self.id, seq=self.seq, elapsed=len(self.record['steps']) / self.hz,
                     state=self.world.state() if state is None else state, saved=self.saved,
-                    expired=self.seq >= MAX_RUN_FRAMES and not self.world.won)
+                    expired=self.seq >= self.frame_limit and not self.world.won)
 
     def step(self, data, store, user):
         with self.lock:
@@ -90,12 +95,12 @@ class Run:
                 raise Problem(409, 'This run changed. Resume to reconnect.')
             state = None
             if not self.world.won:
-                if self.seq >= MAX_RUN_FRAMES:
+                if self.seq >= self.frame_limit:
                     raise Problem(409,'The ten-minute run has ended. Start a fresh recording.')
                 motion = motion_input(data)
-                state = self.world.step({**motion, 'dt': 1 / HZ})
+                state = self.world.step({**motion, 'dt': 1 / self.hz})
                 self.record['steps'].append(dict(
-                    t=round((seq + 1) / HZ, 2), input=motion,
+                    t=round((seq + 1) / self.hz, 8), input=motion,
                     action=self.world.d.ctrl.round(7).tolist(), observation=observation(self.world),
                 ))
             if self.world.won:
@@ -109,6 +114,7 @@ class Run:
 class Station:
     def __init__(self, store, capacity=12):
         self.capacity = capacity
+        self.hz = HZ
         self.store = store
         preview = Simulation()
         self.model = gzip.compress(encoded(dict(model=preview.geometry(), state=preview.state())), compresslevel=3)
@@ -129,7 +135,7 @@ class Station:
                     del self.runs[completed]
                 if user is None:
                     user, guest_token = self.store.create_guest()
-                replacement = Run(user['name'])
+                replacement = Run(user['name'], self.hz)
                 if run:
                     with run.lock:
                         run.discarded = True

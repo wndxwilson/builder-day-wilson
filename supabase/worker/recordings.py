@@ -2,6 +2,8 @@
 import argparse
 import hashlib
 import math
+import logging
+import time
 import os
 import tempfile
 from pathlib import Path
@@ -144,12 +146,28 @@ def main():
     stage.add_argument("--scene", required=True)
     stage.add_argument("--frames", type=int, required=True)
     commands.add_parser("review", help="Process up to 50 pending submissions.")
+    commands.add_parser("process", help="Render queued simulator submissions and validate staged artifacts.")
+    commands.add_parser("serve", help="Continuously process the Supabase queue.")
     args = parser.parse_args()
     backend = Backend(os.environ["SUPABASE_URL"], os.environ["SUPABASE_SECRET_KEY"])
     if args.command == "stage":
         backend.stage(args.folder, str(UUID(args.owner)), str(UUID(args.run)), args.scene, args.frames)
     else:
-        backend.review()
+        if args.command == "review":
+            backend.review()
+            return
+        from prepare import prepare
+        if args.command == "process":
+            prepare(backend)
+            backend.review()
+            return
+        while True:
+            try:
+                prepare(backend)
+                backend.review()
+            except (requests.RequestException, OSError) as exc:
+                logging.warning("Worker will retry after %s", type(exc).__name__)
+            time.sleep(10)
 
 
 if __name__ == "__main__":

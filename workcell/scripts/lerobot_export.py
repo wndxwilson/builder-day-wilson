@@ -50,16 +50,16 @@ class EpisodeRenderer:
         return images
 
 
-def add_episode(dataset, record, renderer):
+def add_episode(dataset, record, renderer, fps=HZ):
     if (record['schema'] != 'brickshift.episode.v1' or record['success'] is not True
-            or record['hz'] != HZ or tuple(record['joints']) != JOINTS
+            or record['hz'] != fps or tuple(record['joints']) != JOINTS
             or record['angle_unit'] != 'rad' or not record['steps']):
         raise ValueError('Unsupported recording schema, sampling rate, joint order, or completion status.')
 
     # v1 stores each action with its resulting state. LeRobot needs the preceding state.
     observation = record['initial']
     for index, step in enumerate(record['steps']):
-        if not math.isclose(step['t'], (index + 1) / HZ, abs_tol=1e-6):
+        if not math.isclose(step['t'], (index + 1) / fps, abs_tol=1e-6):
             raise ValueError(f'Unexpected timestamp for frame {index}.')
         state = vector(observation['joints'], len(JOINTS))
         frame = {'observation.state': state, 'action': vector(step['action'], len(JOINTS)), 'task': TASK}
@@ -71,7 +71,7 @@ def add_episode(dataset, record, renderer):
     dataset.save_episode(parallel_encoding=False)
 
 
-def export(store, output, repo_id, *, cameras):
+def export(store, output, repo_id, *, cameras, fps=HZ):
     from lerobot.datasets.lerobot_dataset import LeRobotDataset
 
     joint_feature = {'dtype': 'float32', 'shape': (len(JOINTS),), 'names': [f'{joint}.pos' for joint in JOINTS]}
@@ -82,18 +82,19 @@ def export(store, output, repo_id, *, cameras):
 
     with ExitStack() as stack:
         rows = stack.enter_context(closing(store.recordings()))
-        first = next(rows, None)
+        matching = (row for row in rows if json.loads(gzip.decompress(row['payload'])).get('hz') == fps)
+        first = next(matching, None)
         if first is None:
-            raise SystemExit('No verified runs are available to export.')
+            raise SystemExit('No verified runs at the selected frame rate are available to export.')
         renderer = stack.enter_context(closing(EpisodeRenderer())) if cameras else None
-        dataset = LeRobotDataset.create(repo_id=repo_id, fps=HZ, features=features, root=output,
+        dataset = LeRobotDataset.create(repo_id=repo_id, fps=fps, features=features, root=output,
                                         robot_type='so101_sim', use_videos=cameras, video_backend='pyav',
                                         vcodec='h264')
         index_file = stack.enter_context((output / 'brickshift_episodes.jsonl').open('w', encoding='utf-8'))
-        for index, row in enumerate(chain((first,), rows)):
+        for index, row in enumerate(chain((first,), matching)):
             record = json.loads(gzip.decompress(row['payload']))
             try:
-                add_episode(dataset, record, renderer)
+                add_episode(dataset, record, renderer, fps)
             except (ValueError, TypeError, KeyError) as exc:
                 raise ValueError(f"Episode {row['id']} is invalid: {exc}") from exc
             index_file.write(json.dumps({
@@ -111,7 +112,7 @@ def export(store, output, repo_id, *, cameras):
     (output / 'README.md').write_text(
         '# Brickshift SO-101 simulation demonstrations\n\n'
         'MuJoCo pick-and-place demonstrations with proximity-assisted grasping. '
-        'The sampling rate is 25 Hz of simulation time. Joint observations and position targets '
+        f'The sampling rate is {fps} Hz of simulation time. Joint observations and position targets '
         'are in radians, including the gripper. Frame zero pairs the initial observation with the first command.\n\n'
         f'{camera_notes}\n\n'
         'The episode index file maps LeRobot episodes to verified Brickshift run IDs.\n',

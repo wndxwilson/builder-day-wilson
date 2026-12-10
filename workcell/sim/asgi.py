@@ -17,6 +17,10 @@ from sim.members import session
 from sim.store import Problem, Store, GUEST_SESSION_SECONDS, configured_database
 
 
+def contributions_enabled():
+    return all(os.getenv(name) for name in ('SUPABASE_URL','SUPABASE_PUBLISHABLE_KEY','SUPABASE_SECRET_KEY'))
+
+
 def create_app(database=None, secure_cookie=None):
     secure = os.getenv('COOKIE_SECURE','true').lower() == 'true' if secure_cookie is None else secure_cookie
 
@@ -26,6 +30,8 @@ def create_app(database=None, secure_cookie=None):
     async def lifespan(app):
         store = await run_in_threadpool(Store, database or configured_database())
         app.state.station = await run_in_threadpool(Station, store, int(os.getenv('WORKCELL_CAPACITY', '3')))
+        if contributions_enabled():
+            app.state.station.hz = 30
         yield
 
     app = FastAPI(title='Brickshift', docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan)
@@ -81,9 +87,18 @@ def create_app(database=None, secure_cookie=None):
     def contributions_config():
         url = os.getenv('SUPABASE_URL')
         key = os.getenv('SUPABASE_PUBLISHABLE_KEY')
-        if not url or not key:
+        if not contributions_enabled():
             raise Problem(404,'Contributions are not configured.')
         return {'url':url,'key':key}
+
+    @app.post('/api/contributions/queue')
+    def queue_contribution(request: Request, payload: dict):
+        if not contributions_enabled():
+            raise Problem(404,'Contributions are not configured.')
+        from sim.contributions import queue_recording
+        local_user = operator(request)
+        return queue_recording(request.app.state.station.store, local_user['id'], payload.get('run'),
+                               request.headers.get('Authorization',''))
 
     @app.get('/api/tutorial')
     def tutorial():
@@ -93,7 +108,7 @@ def create_app(database=None, secure_cookie=None):
     @app.get('/api/dashboard')
     def dashboard(request: Request):
         user = operator(request,False)
-        return dict(user=user,account_login=True,contributions=bool(os.getenv('SUPABASE_URL') and os.getenv('SUPABASE_PUBLISHABLE_KEY')),**request.app.state.station.store.standings(user['id'] if user else None))
+        return dict(user=user,account_login=True,contributions=contributions_enabled(),**request.app.state.station.store.standings(user['id'] if user else None))
 
     @app.post('/api/signup')
     @app.post('/api/login')
