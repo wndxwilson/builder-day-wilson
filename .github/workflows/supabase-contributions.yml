@@ -19,6 +19,7 @@ jobs:
       - uses: supabase/setup-cli@v1
         with:
           version: 2.72.8
+      - run: sudo apt-get update -qq && sudo apt-get install -y libosmesa6 libgl1
       - run: pip install -r supabase/worker/requirements.txt -r workcell/requirements-web.txt
       - run: python workcell/scripts/fetch_assets.py
       - run: supabase start -x studio,imgproxy,logflare,vector,realtime,edge-runtime,supavisor
@@ -28,6 +29,6 @@ jobs:
           set -a
           source <(supabase status -o env)
           set +a
-          MUJOCO_GL=egl PYTHONPATH=workcell python supabase/worker/smoke.py
+          MUJOCO_GL=osmesa PYOPENGL_PLATFORM=osmesa PYTHONPATH=workcell python supabase/worker/smoke.py
       - if: always()
         run: supabase stop --no-backup

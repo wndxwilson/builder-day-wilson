@@ -1,7 +1,7 @@
 FROM python:3.12-slim
-ENV PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 MUJOCO_GL=egl PYTHONPATH=/opt/brickshift/workcell OPENBLAS_NUM_THREADS=1
+ENV PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 MUJOCO_GL=osmesa PYOPENGL_PLATFORM=osmesa PYTHONPATH=/opt/brickshift/workcell OPENBLAS_NUM_THREADS=1
 WORKDIR /opt/brickshift
-RUN apt-get update && apt-get install -y --no-install-recommends libegl1 libegl-mesa0 libgl1 libgomp1 && rm -rf /var/lib/apt/lists/*
+RUN apt-get update && apt-get install -y --no-install-recommends libosmesa6 libgl1 libgomp1 && rm -rf /var/lib/apt/lists/*
 COPY workcell/requirements.txt workcell/requirements.txt
 COPY supabase/worker/requirements.txt supabase/worker/requirements.txt
 RUN pip install --no-cache-dir -r workcell/requirements.txt -r supabase/worker/requirements.txt
