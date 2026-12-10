@@ -12,5 +12,3 @@ services:
         sync: false
       - key: COOKIE_SECURE
         value: "true"
-      - key: WORKCELL_CAPACITY
-        value: "3"
