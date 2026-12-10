@@ -2,7 +2,6 @@ services:
   - type: web
     name: brickshift-playroom
     runtime: docker
-    rootDir: workcell
     dockerfilePath: ./Dockerfile
     region: singapore
     plan: free
