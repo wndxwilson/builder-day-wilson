@@ -2,6 +2,7 @@
 import io
 import json
 import os
+import sqlite3
 from pathlib import Path
 import tempfile
 import unittest
@@ -11,7 +12,6 @@ import zipfile
 try:
     from fastapi.testclient import TestClient
     from sim.asgi import create_app
-    from sim.store import Problem
 except ModuleNotFoundError as exc:
     if exc.name not in ('fastapi','starlette','httpx'):
         raise
@@ -20,9 +20,26 @@ except ModuleNotFoundError as exc:
 
 @unittest.skipIf(TestClient is None, 'Install requirements-web.txt to test the hosted website')
 class HostedGame(unittest.TestCase):
+    def test_hosted_accounts_survive_reopening_the_sqlite_file(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            database = Path(tmp) / 'state' / 'game.sqlite'
+            credentials = {'handle': 'PlayerOne', 'password': 'local-test-player'}
+            with patch.dict(os.environ, {'BRICKSHIFT_DB_PATH': str(database)}, clear=True):
+                with TestClient(create_app(secure_cookie=False)) as first:
+                    guest = first.post('/api/run', json={}).json()['user']
+                    signup = first.post('/api/signup', json=credentials)
+                    self.assertEqual(signup.status_code, 200)
+                    self.assertEqual(signup.json()['id'], guest['id'])
+                    self.assertEqual(first.post('/api/logout', json={}).status_code, 200)
+                self.assertTrue(database.is_file())
+                with TestClient(create_app(secure_cookie=False)) as reopened:
+                    login = reopened.post('/api/login', json=credentials)
+                    self.assertEqual(login.status_code, 200)
+                    self.assertEqual(reopened.get('/api/dashboard').json()['user'], signup.json())
+
     def test_round_trip(self):
         with tempfile.TemporaryDirectory() as tmp:
-            database = os.environ.get('BRICKSHIFT_TEST_DATABASE') or Path(tmp)/'website.sqlite'
+            database = Path(tmp) / 'website.sqlite'
             with TestClient(create_app(database,secure_cookie=False)) as c:
                 self.assertEqual(c.get('/healthz').json(),{'status':'ready'})
                 page = c.get('/').text
@@ -35,6 +52,7 @@ class HostedGame(unittest.TestCase):
                 with patch('sim.server.secrets.randbelow', side_effect=[30, 25]):
                     run = c.post('/api/run',json={'restart':True}).json()
                 self.assertIn('run',run)
+                self.assertTrue(run['control_websocket'])
                 seq=0
                 with c.websocket_connect('/api/control',headers={'origin':'http://testserver'}) as socket:
                     def tick(n, **command):
@@ -48,11 +66,8 @@ class HostedGame(unittest.TestCase):
                     self.assertTrue(tick(1,claw='close')['state']['held'])
                     tick(17,lift=1);tick(6);tick(5,forward=-1);tick(15,turn=1);tick(7)
                     tick(8,lift=-1);tick(7);tick(1,claw='open')
-                    def interrupt_save(*args):
-                        raise Problem(503, 'Storage unavailable')
-
                     store = c.app.state.station.store
-                    with patch.object(store, 'save', side_effect=interrupt_save):
+                    with patch.object(store, 'insert_episode', side_effect=sqlite3.OperationalError('Storage unavailable')):
                         for _ in range(40):
                             socket.send_json(dict(run=run['run'], seq=seq, lift=1))
                             reply = socket.receive_json()

@@ -7,6 +7,8 @@ import mujoco as mj
 import numpy as np
 
 ARM = ('shoulder_pan', 'shoulder_lift', 'elbow_flex', 'wrist_flex', 'wrist_roll')
+JOINTS = (*ARM, 'gripper')
+HZ = 25
 # Wrist roll stays sideways while the operator controls wrist flex.
 HOME = np.array([-.18792114, -1.07805730, 1.15505842, .90299078, math.pi / 2])
 REACH_SPEED = .10  # m/s in the shoulder/elbow plane
@@ -49,12 +51,13 @@ def load_model(*, export_camera=False):
 
 
 class Simulation:
-    def __init__(self):
+    def __init__(self, offset=(0., 0.)):
         self.m = load_model()
         self.d = mj.MjData(self.m)
         self.work = mj.MjData(self.m)
         self.site = self.m.site('fps_tip').id
         self.qa = np.array([self.m.joint(n).qposadr[0] for n in ARM])
+        self.qindices = [*self.qa, self.m.joint('gripper').qposadr[0]]
         self.dofs = np.array([self.m.joint(n).dofadr[0] for n in ARM])
         self.aids = [self.m.actuator(n).id for n in ARM]
         joints = np.array([self.m.joint(n).range for n in ARM])
@@ -68,7 +71,7 @@ class Simulation:
         self.bin = self.m.body('bin').id
         self.weld = self.m.equality('assist').id
         self.visible = [i for i in range(self.m.ngeom) if self.m.geom_group[i] in (0, 2)]
-        self.reset()
+        self.reset(offset)
 
     def reset(self, offset=(0., 0.)):
         mj.mj_resetData(self.m, self.d)

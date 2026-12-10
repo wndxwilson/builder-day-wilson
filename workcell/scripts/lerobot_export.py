@@ -7,11 +7,9 @@ import math
 
 import numpy as np
 
-from sim.engine import ARM
+from sim.engine import HZ, JOINTS
 
 
-JOINTS = (*ARM, 'gripper')
-FPS = 25
 TASK = 'Pick up the orange brick and place it in the bin.'
 CAMERAS = {'observation.images.front': 'dataset_front', 'observation.images.handeye': 'fps_wrist'}
 WIDTH, HEIGHT = 640, 480
@@ -54,14 +52,14 @@ class EpisodeRenderer:
 
 def add_episode(dataset, record, renderer):
     if (record['schema'] != 'brickshift.episode.v1' or record['success'] is not True
-            or record['hz'] != FPS or tuple(record['joints']) != JOINTS
+            or record['hz'] != HZ or tuple(record['joints']) != JOINTS
             or record['angle_unit'] != 'rad' or not record['steps']):
         raise ValueError('Unsupported recording schema, sampling rate, joint order, or completion status.')
 
     # v1 stores each action with its resulting state. LeRobot needs the preceding state.
     observation = record['initial']
     for index, step in enumerate(record['steps']):
-        if not math.isclose(step['t'], (index + 1) / FPS, abs_tol=1e-6):
+        if not math.isclose(step['t'], (index + 1) / HZ, abs_tol=1e-6):
             raise ValueError(f'Unexpected timestamp for frame {index}.')
         state = vector(observation['joints'], len(JOINTS))
         frame = {'observation.state': state, 'action': vector(step['action'], len(JOINTS)), 'task': TASK}
@@ -88,7 +86,7 @@ def export(store, output, repo_id, *, cameras):
         if first is None:
             raise SystemExit('No verified runs are available to export.')
         renderer = stack.enter_context(closing(EpisodeRenderer())) if cameras else None
-        dataset = LeRobotDataset.create(repo_id=repo_id, fps=FPS, features=features, root=output,
+        dataset = LeRobotDataset.create(repo_id=repo_id, fps=HZ, features=features, root=output,
                                         robot_type='so101_sim', use_videos=cameras, video_backend='pyav',
                                         vcodec='h264')
         index_file = stack.enter_context((output / 'brickshift_episodes.jsonl').open('w', encoding='utf-8'))

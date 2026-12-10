@@ -2,11 +2,9 @@
 import gzip
 import json
 from pathlib import Path
-from sim.engine import Simulation
+from sim.engine import HZ, Simulation
 
-world = Simulation()
-frames = []
-steps = [
+STEPS = [
     (12, {}, 'Start above the table with the jaws open.'),
     (9, {'forward':1}, 'Hold W to reach toward the brick.'),
     (12, {'lift':-1}, 'Lower with E until the brick is within reach.'),
@@ -21,10 +19,21 @@ steps = [
     (1, {'claw':'open'}, 'Right-click to open the jaws.'),
     (24, {'lift':1}, 'Lift clear and let the brick settle.'),
 ]
-for count, command, caption in steps:
-    for _ in range(count):
-        state = world.step({'dt':.04,**command})
-        frames.append({'state':state,'caption':caption})
-assert world.won, 'The built-in tutorial must complete a real placement'
-target = Path(__file__).resolve().parents[1]/'web/tutorial.json.gz'
-target.write_bytes(gzip.compress(json.dumps(frames,separators=(',',':')).encode(),compresslevel=9,mtime=0))
+
+
+def main():
+    world = Simulation()
+    frames = []
+    for count, command, caption in STEPS:
+        for _ in range(count):
+            state = world.step({**command, 'dt': 1 / HZ})
+            frames.append({'state': state, 'caption': caption})
+    if not world.won:
+        raise RuntimeError('The built-in tutorial must complete a real placement')
+    target = Path(__file__).resolve().parents[1] / 'web/tutorial.json.gz'
+    payload = json.dumps(frames, separators=(',', ':')).encode()
+    target.write_bytes(gzip.compress(payload, compresslevel=9, mtime=0))
+
+
+if __name__ == '__main__':
+    main()

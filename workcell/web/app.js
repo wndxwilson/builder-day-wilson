@@ -8,7 +8,7 @@ const touch = matchMedia('(pointer:coarse)').matches
 const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)')
 
 let render, state, run, inFlight, retry
-let active = false, starting = false, saved = false, newRunNeeded = false
+let active = false, starting = false, saved = false, expired = false
 let seq = 0, dy = 0, capture = false, attempt = 0, lastStep = 0
 let demo = [], demoIndex = -1, demoTime = 0, lastFrame = 0
 let error = '', loadFailed = false
@@ -32,58 +32,63 @@ async function refreshCollection() {
 }
 
 async function api(path, data) {
-  const response=await fetch('/api/'+path, data===undefined
-    ? {signal:AbortSignal.timeout(30000)}
-    : {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data),signal:AbortSignal.timeout(20000)})
-  const result=await response.json()
-  if(!response.ok) throw Object.assign(new Error(result.error||'Request failed.'),{status:response.status})
-  return result
+  const options = data === undefined ? {signal: AbortSignal.timeout(30000)} : {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify(data),
+    signal: AbortSignal.timeout(20000)
+  }
+  const response = await fetch('/api/' + path, options)
+  if (!response.ok) {
+    const result = await response.json().catch(() => null)
+    const message = result?.error || `Workcell request failed (HTTP ${response.status}). Try again.`
+    throw Object.assign(new Error(message), {status: response.status})
+  }
+  return response.json()
 }
 // Keep one command outstanding. HTTP can replay its sequence if the socket closes.
-let channel=null, pendingFrame=null
-function closeChannel(){
-  if(channel) channel.close()
-  channel=null
-}
-function openChannel(){
-  if(channel || !('WebSocket' in window)) return
-  const socket=new WebSocket((location.protocol==='https:'?'wss://':'ws://')+location.host+'/api/control')
-  channel=socket
-  socket.onmessage=event=>{
-    if(socket!==channel || !pendingFrame) return
-    const pending=pendingFrame;pendingFrame=null
-    clearTimeout(pending.timer)
-    try{
-      const value=JSON.parse(event.data)
-      if(value.error) pending.reject(Object.assign(new Error(value.error),{status:value.status}))
-      else pending.resolve(value)
-    }catch(e){pending.reject(e)}
-  }
-  socket.onclose=()=>{
-    if(socket===channel) channel=null
-    if(pendingFrame?.socket===socket){
-      const pending=pendingFrame;pendingFrame=null;clearTimeout(pending.timer)
-      pending.reject(new Error('Control connection closed.'))
-    }
+let channel = null
+function openChannel() {
+  if (channel || !window.WebSocket) return
+  const protocol = location.protocol === 'https:' ? 'wss:' : 'ws:'
+  try {
+    const socket = new WebSocket(`${protocol}//${location.host}/api/control`)
+    channel = socket
+    socket.addEventListener('close', () => {
+      if (channel === socket) channel = null
+    }, {once: true})
+  } catch {
+    // The browser can disable sockets. HTTP accepts the same frames.
   }
 }
-async function sendFrame(command){
-  const socket=channel
-  if(socket?.readyState!==1) return api('step',command)
-  try{
-    return await new Promise((resolve,reject)=>{
-      const timer=setTimeout(()=>{closeChannel();reject(new Error('Frame timed out.'))},3500)
-      pendingFrame={socket,resolve,reject,timer}
+async function sendFrame(command) {
+  const socket = channel
+  if (!socket || socket.readyState !== WebSocket.OPEN) return api('step', command)
+  let timer
+  try {
+    const reply = await new Promise((resolve, reject) => {
+      socket.onmessage = event => resolve(event.data)
+      socket.onclose = () => reject(new Error('Control connection closed.'))
+      timer = setTimeout(() => reject(new Error('Frame timed out.')), 3500)
       socket.send(JSON.stringify(command))
     })
-  }catch(e){
-    if(e.status) throw e
-    return api('step',command)
+    const result = JSON.parse(reply)
+    if (result.error) throw Object.assign(new Error(result.error), {status: result.status})
+    return result
+  } catch (e) {
+    if (e.status) throw e
+    socket.close()
+    if (channel === socket) channel = null
+    return api('step', command)
+  } finally {
+    clearTimeout(timer)
+    socket.onmessage = socket.onclose = null
   }
 }
 function hint() {
   if (error) return error
   if (saved) return 'Brick collected. Demonstration saved.'
+  if (expired) return 'The ten-minute run has ended. Start a fresh recording.'
   if (!active) return 'Place the orange brick in the blue box.'
   if (state.held && state.inside) return touch ? 'Tap Release over the box.' : 'Right-click to release over the box.'
   if (state.held) return 'Lift the brick and move it over the blue box.'
@@ -100,14 +105,14 @@ function paint() {
   $('start').hidden = !$('launch').hidden
   $('start').disabled = starting || (!render && !loadFailed)
   $('start').textContent = loadFailed ? 'Retry' : starting ? 'Starting…' : active ? 'Pause' :
-    saved ? 'Record again' : run && !newRunNeeded ? 'Resume' : 'Record run'
-  const status = loadFailed ? 'Unavailable' : !render ? 'Loading' : saved ? 'Saved' : active ? 'Recording' :
+    saved || expired ? 'Record again' : run ? 'Resume' : 'Record run'
+  const status = loadFailed ? 'Unavailable' : !render ? 'Loading' : saved ? 'Saved' : expired ? 'Ended' : active ? 'Recording' :
     run ? 'Paused' : demo.length && !reducedMotion.matches ? 'Demo' : 'Ready'
   if ($('phase').textContent !== status) $('phase').textContent = status
   $('phase').classList.toggle('record',active)
   $('hint').textContent = hint()
   $('touch-pad').hidden = !touch || !active
-  $('restart').hidden = !run || saved
+  $('restart').hidden = !run || saved || expired
   $('download').hidden = !saved
   if (saved) $('download').href = '/api/episode/' + run
 }
@@ -130,8 +135,9 @@ function accept(result) {
   state = result.state
   $('receipt').hidden = !result.saved
   saved = result.saved
+  expired = Boolean(result.expired)
   render(state)
-  if (saved) pause()
+  if (saved || expired) pause()
   else paint()
 }
 
@@ -146,6 +152,7 @@ function takeMouse() {
 async function start(restart = false) {
   if (starting || !render) return
   const ticket = ++attempt
+  const request = {restart: restart || saved || expired, run}
   starting = true
   error = ''
   takeMouse()
@@ -153,17 +160,14 @@ async function start(restart = false) {
   try {
     if (inFlight) await inFlight
     if (ticket !== attempt || document.hidden) return
-    if (!run || saved || restart || newRunNeeded) {
-      const open = () => api('run',{restart: Boolean(saved || restart || newRunNeeded)})
-      const result = !run && navigator.locks ? await navigator.locks.request('brickshift-first-run',open) : await open()
-      retry = null
-      newRunNeeded = false
-      accept(result)
-    }
-    if (ticket !== attempt || document.hidden || saved) return
+    const open = () => api('run', request)
+    const result = !run && navigator.locks ? await navigator.locks.request('brickshift-first-run', open) : await open()
+    if (retry && (retry.run !== result.run || retry.seq !== result.seq)) retry = null
+    accept(result)
+    if (ticket !== attempt || document.hidden || saved || expired) return
     active = true
     lastStep = 0
-    openChannel()
+    if (result.control_websocket) openChannel()
   } catch (e) {
     error = e.message
     pause()
@@ -199,7 +203,8 @@ async function tick() {
     retry = command
     if (e.status === 409 || e.status === 401) {
       retry = null
-      newRunNeeded = true
+      channel?.close()
+      channel = null
       if (e.status === 401) run = null
     }
     error = e.message

@@ -4,8 +4,6 @@ import gzip
 from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
-import math
-import mujoco
 from pathlib import Path
 import secrets
 from threading import Lock
@@ -13,11 +11,14 @@ import time
 from urllib.parse import urlsplit
 import webbrowser
 
-from sim.engine import Simulation, ARM
-from sim.store import Store, Problem, GUEST_SESSION_SECONDS
+import mujoco
+
+from sim.engine import HZ, JOINTS, Simulation
+from sim.store import Store, Problem, GUEST_SESSION_SECONDS, configured_database
 
 ROOT = Path(__file__).resolve().parents[1]
-HZ = 25
+MAX_RUN_FRAMES = HZ * 600
+IDLE_SECONDS = 30 * 60
 STATIC = {'/': ('index.html','text/html'), '/style.css': ('style.css','text/css'),
           '/app.js': ('app.js','text/javascript'), '/view.js': ('view.js','text/javascript'),
           '/three.module.min.js': ('three.module.min.js','text/javascript'),
@@ -37,56 +38,72 @@ def observation(world):
                 held=world.held, closed=world.closed)
 
 
+def motion_input(data):
+    motion = {}
+    for name, limit in (('forward', 1), ('turn', 1), ('lift', 1), ('dy', 800)):
+        value = data.get(name, 0)
+        if type(value) not in (int, float) or not -limit <= value <= limit:
+            raise Problem(400, 'Invalid motion input.')
+        motion[name] = value
+    jaw = data.get('claw')
+    if jaw not in (None, 'open', 'close'):
+        raise Problem(400, 'Invalid gripper input.')
+    motion['claw'] = jaw
+    return motion
+
+
 class Run:
     def __init__(self, handle):
-        self.world = world = Simulation()
         offset = ((secrets.randbelow(41) - 30) / 1000, (secrets.randbelow(61) - 25) / 1000)
-        world.reset(offset)
-        world.qindices = [*world.qa, world.m.joint('gripper').qposadr[0]]
+        self.world = world = Simulation(offset)
         self.id = secrets.token_hex(16)
         self.lock = Lock()
         self.last_seen = time.monotonic()
         self.saved = False
+        self.discarded = False
         self.record = dict(schema='brickshift.episode.v1', episode_id=self.id, task='SO-101 place brick in bin', operator=handle,
                            engine='MuJoCo', engine_version=mujoco.__version__, hz=HZ,
-                           joints=[*ARM,'gripper'], angle_unit='rad', length_unit='m',
+                           joints=list(JOINTS), angle_unit='rad', length_unit='m',
                            brick_quaternion='wxyz', grasp='proximity-assisted weld',
                            bin_xyz=world.d.xpos[world.bin].tolist(), initial=observation(world), steps=[])
         self.seq = 0
 
-    def response(self):
-        return dict(run=self.id, seq=self.seq, elapsed=len(self.record['steps']) / HZ, state=self.world.state(), saved=self.saved)
+    def response(self, state=None):
+        return dict(run=self.id, seq=self.seq, elapsed=len(self.record['steps']) / HZ,
+                    state=self.world.state() if state is None else state, saved=self.saved,
+                    expired=self.seq >= MAX_RUN_FRAMES and not self.world.won)
 
     def step(self, data, store, user):
         with self.lock:
-            self.last_seen = time.monotonic()
-            if self.saved or data.get('seq') == self.seq - 1:
+            now = time.monotonic()
+            if now - self.last_seen >= IDLE_SECONDS:
+                raise Problem(409, 'This run expired after 30 idle minutes. Start a new recording.')
+            if self.discarded:
+                raise Problem(409, 'A different run is open. Resume to reconnect.')
+            self.last_seen = now
+            seq = data.get('seq')
+            if type(seq) is not int or seq < 0:
+                raise Problem(400, 'Send a non-negative integer frame number.')
+            if self.saved or seq == self.seq - 1:
                 return self.response()
-            if type(data.get('seq')) is not int or data['seq'] != self.seq:
-                raise Problem(409,'This run changed. Reload the workcell to reconnect.')
+            if seq != self.seq:
+                raise Problem(409, 'This run changed. Resume to reconnect.')
+            state = None
             if not self.world.won:
-                if self.seq >= HZ*600:
+                if self.seq >= MAX_RUN_FRAMES:
                     raise Problem(409,'The ten-minute run has ended. Start a fresh recording.')
-                motion = {}
-                for name in ('forward','turn','lift','dy'):
-                    val = data.get(name, 0)
-                    limit = 800 if name == 'dy' else 1
-                    if type(val) not in (int,float) or not math.isfinite(val) or abs(val)>limit:
-                        raise Problem(400,'Invalid motion input.')
-                    motion[name] = val
-                jaw = data.get('claw')
-                if jaw not in (None, 'open', 'close'):
-                    raise Problem(400,'Invalid gripper input.')
-                motion['claw'] = jaw
-                self.world.step(dict(**motion,dt=1/HZ))
-                self.record['steps'].append(dict(t=round((self.seq+1)/HZ,2), input=motion,
-                    action=self.world.d.ctrl.round(7).tolist(), observation=observation(self.world)))
+                motion = motion_input(data)
+                state = self.world.step({**motion, 'dt': 1 / HZ})
+                self.record['steps'].append(dict(
+                    t=round((seq + 1) / HZ, 2), input=motion,
+                    action=self.world.d.ctrl.round(7).tolist(), observation=observation(self.world),
+                ))
             if self.world.won:
                 self.record['success'] = True
                 store.save(self.id,user,self.record)
                 self.saved = True
             self.seq = len(self.record['steps'])
-            return self.response()
+            return self.response(state)
 
 
 class Station:
@@ -94,27 +111,29 @@ class Station:
         self.capacity = capacity
         self.store = store
         preview = Simulation()
-        self.preview = dict(model=preview.geometry(), state=preview.state())
-        self.model = gzip.compress(encoded(self.preview), compresslevel=3)
-        del self.preview
+        self.model = gzip.compress(encoded(dict(model=preview.geometry(), state=preview.state())), compresslevel=3)
         self.runs = {}
         self.lock = Lock()
 
-    def get_run(self, user, restart):
+    def get_run(self, user, restart, expected_run=None):
         guest_token = None
         with self.lock:
-            self.runs = {uid:r for uid,r in self.runs.items() if time.monotonic()-r.last_seen < 1800}
+            now = time.monotonic()
+            self.runs = {uid: r for uid, r in self.runs.items() if now - r.last_seen < IDLE_SECONDS}
             run = self.runs.get(user['id']) if user else None
-            if restart or not run:
+            if not run or (restart and expected_run in (None, run.id)):
                 if not run and len(self.runs) >= self.capacity:
                     completed = next((uid for uid, other in self.runs.items() if other.saved), None)
-                    if completed is not None:
-                        del self.runs[completed]
-                if len(self.runs) >= self.capacity and not run:
-                    raise Problem(503,'All workcells are occupied. Try again in a few minutes.')
+                    if completed is None:
+                        raise Problem(503, 'All workcells are occupied. Try again in a few minutes.')
+                    del self.runs[completed]
                 if user is None:
                     user, guest_token = self.store.create_guest()
-                run = Run(user['name'])
+                replacement = Run(user['name'])
+                if run:
+                    with run.lock:
+                        run.discarded = True
+                run = replacement
                 self.runs[user['id']] = run
             run.last_seen = time.monotonic()
             return run, user, guest_token
@@ -123,8 +142,12 @@ class Station:
         with self.lock:
             run = self.runs.get(user['id'])
         if not run or run.id != run_id:
-            raise Problem(409,'A different run is open. Reload the workcell to reconnect.')
+            raise Problem(409, 'A different run is open. Resume to reconnect.')
         return run
+
+    def step(self, user, payload):
+        run = self.current(user, payload.get('run'))
+        return run.step(payload, self.store, user['id'])
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -176,7 +199,7 @@ class Handler(BaseHTTPRequestHandler):
             raise Problem(400,'Invalid request.')
         user = s.store.operator(token) if token else None
         if path=='/api/run':
-            run, user, guest_token = s.get_run(user,data.get('restart') is True)
+            run, user, guest_token = s.get_run(user, data.get('restart') is True, data.get('run'))
             headers = []
             if guest_token:
                 cookie = f'bsid={guest_token}; Path=/; HttpOnly; SameSite=Strict; Max-Age={GUEST_SESSION_SECONDS}'
@@ -184,11 +207,12 @@ class Handler(BaseHTTPRequestHandler):
                     cookie += '; Secure'
                 headers.append(('Set-Cookie',cookie))
             with run.lock:
-                return self.reply(200,encoded(dict(user=user, **run.response())),headers=headers)
+                snapshot = dict(user=user, **run.response())
+            return self.reply(200, encoded(snapshot), headers=headers)
         if path=='/api/step':
             if not user:
                 raise Problem(401,'Allow site cookies and start a new run to continue.')
-            return self.reply(200,encoded(s.current(user,data.get('run')).step(data,s.store,user['id'])))
+            return self.reply(200, encoded(s.step(user, data)))
         raise Problem(404,'Page unavailable.')
 
     def dispatch(self):
@@ -212,7 +236,7 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--host',default='127.0.0.1')
     parser.add_argument('--port',default=8040,type=int)
-    parser.add_argument('--database',default=str(ROOT/'data/brickshift.sqlite'))
+    parser.add_argument('--database',default=configured_database())
     parser.add_argument('--open',action='store_true')
     parser.add_argument('--secure-cookie',action='store_true')
     args = parser.parse_args()

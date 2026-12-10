@@ -15,7 +15,7 @@ Players use a keyboard and mouse to operate a simulated SO-101 arm, pick up an o
 
 The MVP covers one desktop-browser challenge, one arm, one brick, one bin, and an all-time leaderboard. The initial brick position varies within a tested, reachable area. Physical hardware, model training, and payouts are outside this release.
 
-**Starting point.** The current Python prototype steps a native MuJoCo simulation, detects successful placements, and automatically saves 25 Hz trajectories as compressed JSON in SQLite. It already ranks operators by saved episodes. The MVP adds Supabase accounts and storage, explicit submission, synchronized camera recordings, and a LeRobot v3 export. Existing runs keep their original rate and provenance. Only recordings meeting the new contract enter the MVP dataset and standings.
+**Starting point.** The current Python prototype steps a native MuJoCo simulation, detects successful placements, and automatically saves 25 Hz trajectories as compressed JSON in SQLite. It already ranks operators by saved episodes. The MVP adds contributor accounts and artifact storage, explicit submission, synchronized camera recordings, and a LeRobot v3 export. Existing runs keep their original rate and provenance. Only recordings meeting the new contract enter the MVP dataset and standings.
 
 ## 2. Player journey
 
@@ -59,10 +59,10 @@ Capture state and both images at tick *t*, associate the targets applied for the
 
 | Component | Responsibility |
 | --- | --- |
-| Supabase Auth | Authenticate contributors. Use the account ID for ownership and the handle for public attribution. [Social Auth](https://supabase.com/library/docs/nextjs/social-auth) |
+| Player accounts | Authenticate contributors. Use the account ID for ownership and the handle for public attribution. |
 | MuJoCo service | Own the run ID, physics state, and placement verdict. Capture the authoritative action and state sequence. |
-| Supabase Storage | Keep camera and trajectory files in a private bucket. Restrict access by owner and service role. Support resumable transfers for larger recordings. [Storage access control](https://supabase.com/docs/guides/storage/security/access-control) · [Resumable uploads](https://supabase.com/docs/guides/storage/uploads/resumable-uploads) |
-| Supabase Postgres | Track run ID, owner, task/scene version, status, frame count, duration, artifact paths, and rejection reason. The server alone can mark a submission accepted. |
+| Recording storage | Keep camera and trajectory files private. Restrict access by owner and support resumable transfers for larger recordings. |
+| SQLite | Track run ID, owner, task/scene version, status, frame count, duration, artifact paths, and rejection reason. The server alone can mark a submission accepted. |
 | Python export worker | Build a versioned dataset from accepted run IDs with the LeRobot writer. Write Parquet frame data, per-camera MP4 shards, and task, episode, and normalization metadata. [LeRobotDataset v3](https://huggingface.co/docs/lerobot/lerobot-dataset-v3) |
 
 **Scoring.** Count distinct accepted run IDs per player. Equal counts share rank. List tied handles alphabetically for stable display. Show accepted demonstrations and recorded minutes, calculated from accepted frames and their sampling rate. A first-time player sees zero contributions. The public board shows the top 50, and a signed-in player can see their own standing even below that cutoff.

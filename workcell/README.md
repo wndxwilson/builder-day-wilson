@@ -2,27 +2,25 @@
 
 [Deploy the website on Render](https://render.com/deploy?repo=https://github.com/wndxwilson/builder-day-wilson)
 
-The blueprint creates one free Docker web service in Singapore and uses your existing Supabase PostgreSQL database. In Supabase, open **Connect → Session pooler**, copy the URI for port 5432, substitute the URL-encoded database password for the placeholder, and add `sslmode=require` to the query string. Open the Render deployment link above and enter this URI in the secret field `SUPABASE_DB_URL`. For an existing service, set the secret under **Environment** before syncing the blueprint.
+The blueprint creates one free Docker web service in Singapore. Brickshift creates its SQLite database on first start. The free instance uses temporary storage. Accounts, scores and recordings reset when Render restarts, redeploys or spins down the service. For a competition that needs records to survive those events, mount a persistent disk and set `BRICKSHIFT_DB_PATH` to a file on that disk. [Render storage limits](https://render.com/docs/free#local-files-lost-on-redeploy)
 
-Once the service is live, open its HTTPS address and check that `/healthz` returns `{"status":"ready"}`. At the command portal, choose `/play` to start a guest run. A successful placement adds one recording to **My demos** and one point to the shared leaderboard.
+Once the service is live, open its HTTPS address and check that `/healthz` returns `{"status":"ready"}`. Press **Start** on the simulator to begin a guest run. A successful placement adds one recording to your demos and one point to the shared leaderboard.
 
 ## How it runs
 
 FastAPI serves the playroom, leaderboard, account endpoints and WebSocket at the same origin. Three.js draws the robot. Native MuJoCo runs on the host and verifies the placement. Operators have independent worlds. WebSocket controls fall back to the idempotent HTTP step endpoint. Both transports record exactly the accepted actions. Players can use a keyboard and mouse or the on-screen touch controls.
 
-The service keeps in-progress worlds in one Uvicorn process. Three active worlds are enabled on the free instance. Completed episodes, scores and accounts persist in PostgreSQL when the web process restarts. Recordings contain 25 Hz numerical trajectories. Signing in does not transfer accounts from a separate local installation.
+The service keeps in-progress worlds in one Uvicorn process. The free instance allows three active worlds. Recordings contain 25 Hz numerical trajectories.
 
 ## Database and host settings
 
-The service and exporter read `SUPABASE_DB_URL`, with `DATABASE_URL` as a fallback. Use a database role that owns or can initialize the `brickshift_web` schema. At startup the service applies [the idempotent migration](supabase/migrations/20261210120000_brickshift_pipeline.sql). Keep the schema outside Supabase's exposed Data API schemas. The browser uses the existing Brickshift session cookie.
+The service, desktop launcher and exporter share the same default SQLite file, `data/brickshift.sqlite`. The Docker image uses `/app/data/brickshift.sqlite`. A new file starts an empty leaderboard. Records in a previous external database stay there.
 
-Changing the connection starts the app against the tables in the new database. Export the existing database first if it contains competition runs. Changing the connection does not copy scores, sessions or episodes.
-
-For another container host, build the Dockerfile in this directory and supply DATABASE_URL and PORT. Send both HTTPS and WebSocket upgrades through the same reverse proxy. Keep one worker per instance. The health path is /healthz.
+For another container host, mount a writable volume at `/app/data` for UID 10001. Send HTTPS and WebSocket upgrades through the same reverse proxy. Keep one worker per instance and use `/healthz` for readiness.
 
 ## Export verified runs
 
-A run earns one point after the server verifies the placement and commits the episode. The export reads those same rows. Export on a trusted workstation or worker with the hosted database URI in its environment, or pass `--database` with an existing SQLite file.
+A run earns one point after the server verifies the placement and commits the episode. Players can download their demos from **Controls**. For a competition-wide export, run the exporter on the host or pass `--database` with a SQLite backup.
 
 ```sh
 python -m scripts.export brickshift-raw.zip
@@ -43,14 +41,14 @@ python -m scripts.tutorial
 python -m unittest discover -s tests -v
 ```
 
-For a PostgreSQL test, point BRICKSHIFT_TEST_DATABASE at an isolated test database. The suite creates test players and records there. CI runs the same pick, carry, release, score and export sequence on PostgreSQL.
+The tests and CI exercise pick, carry, release, score and export with temporary SQLite files.
 
 For a local web preview, run:
 
 ```sh
-DATABASE_URL=./data/website.sqlite COOKIE_SECURE=false uvicorn sim.asgi:app --port 8040
+COOKIE_SECURE=false uvicorn sim.asgi:app --port 8040
 ```
 
-Open http://localhost:8040. The SQLite option is for single-machine testing. The hosted blueprint uses PostgreSQL.
+Open http://localhost:8040.
 
 The project bundles the robot model license in sim/model/LICENSE and the Three.js license in web/THREE-LICENSE.

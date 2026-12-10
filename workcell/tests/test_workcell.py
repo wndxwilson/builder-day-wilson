@@ -11,20 +11,16 @@ import zipfile
 
 import numpy as np
 
-from sim.server import Handler, Station
+from sim.server import Handler, IDLE_SECONDS, Station
 from sim.store import Store
 
 
 class WebJourney(unittest.TestCase):
-    @classmethod
-    def setUpClass(cls):
-        cls.tmp = tempfile.TemporaryDirectory()
-        cls.path = Path(cls.tmp.name)/'scores.sqlite'
-        cls.server = SimpleNamespace(station=Station(Store(cls.path)), secure_cookie=False)
-
-    @classmethod
-    def tearDownClass(cls):
-        cls.tmp.cleanup()
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.path = Path(tmp.name) / 'scores.sqlite'
+        self.server = SimpleNamespace(station=Station(Store(self.path)), secure_cookie=False)
 
     def req(self, path, data=None, cookie='', expected=200):
         h=object.__new__(Handler)
@@ -124,3 +120,42 @@ class WebJourney(unittest.TestCase):
         out,_=self.req('/api/step',cmd,cookie)
         self.assertEqual(out['seq'],2)
         np.testing.assert_array_equal(model.target,tilted)
+
+    def test_stale_restart_preserves_the_newer_recording(self):
+        original, cookie = self.req('/api/run', {})
+        restart = {'restart': True, 'run': original['run']}
+        current, _ = self.req('/api/run', restart, cookie)
+        self.assertNotEqual(current['run'], original['run'])
+        progress, _ = self.req('/api/step', {'run': current['run'], 'seq': 0, 'lift': 1}, cookie)
+        late, _ = self.req('/api/run', restart, cookie)
+        self.assertEqual((late['run'], late['seq']), (current['run'], 1))
+        self.assertEqual(late['state'], progress['state'])
+        self.req('/api/step', {'run': original['run'], 'seq': 0}, cookie, expected=409)
+
+    def test_invalid_inputs_do_not_advance_the_recording(self):
+        run, cookie = self.req('/api/run', {})
+        frame = {'run': run['run'], 'seq': 0}
+        for invalid in ({'seq': -1}, {'seq': False}, {'seq': 0.0}, {'dy': 10**400}):
+            with self.subTest(invalid=invalid):
+                self.req('/api/step', {**frame, **invalid}, cookie, expected=400)
+        result, _ = self.req('/api/step', frame, cookie)
+        self.assertEqual(result['seq'], 1)
+
+    def test_idle_expiry_applies_even_when_no_other_player_joins(self):
+        run, cookie = self.req('/api/run', {})
+        self.server.station.runs[run['user']['id']].last_seen -= IDLE_SECONDS
+        self.req('/api/step', {'run': run['run'], 'seq': 0}, cookie, expected=409)
+        replacement, _ = self.req('/api/run', {}, cookie)
+        self.assertNotEqual(replacement['run'], run['run'])
+        self.assertEqual(replacement['user'], run['user'])
+
+    def test_last_frame_marks_run_ended_until_explicit_restart(self):
+        run, cookie = self.req('/api/run', {})
+        with patch('sim.server.MAX_RUN_FRAMES', 1):
+            ended, _ = self.req('/api/step', {'run': run['run'], 'seq': 0}, cookie)
+            self.assertTrue(ended['expired'])
+            resumed, _ = self.req('/api/run', {}, cookie)
+            self.assertEqual(resumed, {**ended, 'user': run['user']})
+            fresh, _ = self.req('/api/run', {'run': run['run'], 'restart': True}, cookie)
+            self.assertFalse(fresh['expired'])
+            self.assertEqual(fresh['seq'], 0)

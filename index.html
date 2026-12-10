@@ -64,29 +64,5 @@
       </figure>
     </section>
   </main>
-  <script type="module">
-// These two values are public browser configuration.
-const projectUrl = "https://wcirfbkycgovyapijjgd.supabase.co";
-const publishableKey = "sb_publishable_XGimu8R3xjfLsxl3bcvFgQ_vuMdUj1_";
-
-async function loadProfile() {
-  if (!projectUrl || !publishableKey) return;
-  const endpoint = new URL("/rest/v1/builder_day_contact_cards", projectUrl);
-  endpoint.searchParams.set("slug", "eq.wilson");
-  endpoint.searchParams.set("select", "display_name,introduction,linkedin_url");
-  const response = await fetch(endpoint, { headers: { apikey: publishableKey } });
-  if (!response.ok) return;
-  const [profile] = await response.json();
-  if (!profile) return;
-  const link = document.getElementById("profile");
-  // The printed QR and the accessible link must always point to the same profile.
-  if (profile.linkedin_url !== link.href) return;
-  document.getElementById("name").textContent = profile.display_name;
-  document.getElementById("intro").textContent = profile.introduction;
-  link.href = profile.linkedin_url;
-}
-
-loadProfile().catch(() => { /* The badge also works offline. */ });
-</script>
 </body>
 </html>

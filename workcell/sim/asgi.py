@@ -1,14 +1,14 @@
-from threading import Lock
+"""Hosted Brickshift website. One process owns live worlds. SQLite stores accounts and recordings."""
 from collections import deque
-"""Hosted Brickshift website. One process owns live worlds. PostgreSQL owns durable records."""
 from contextlib import asynccontextmanager
 import json
 import os
+from threading import Lock
 import time
 from urllib.parse import urlsplit
 
 from fastapi import FastAPI, Request, Response, WebSocket, WebSocketDisconnect
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.concurrency import run_in_threadpool
 
@@ -24,15 +24,9 @@ def create_app(database=None, secure_cookie=None):
 
     @asynccontextmanager
     async def lifespan(app):
-        target = database or configured_database()
-        if target is None:
-            raise RuntimeError('Configure SUPABASE_DB_URL or DATABASE_URL to store the shared competition.')
-        store = await run_in_threadpool(Store,target)
-        try:
-            app.state.station = await run_in_threadpool(Station,store,int(os.getenv('WORKCELL_CAPACITY','3')))
-            yield
-        finally:
-            store.close()
+        store = await run_in_threadpool(Store, database or configured_database())
+        app.state.station = await run_in_threadpool(Station, store, int(os.getenv('WORKCELL_CAPACITY', '3')))
+        yield
 
     app = FastAPI(title='Brickshift', docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan)
 
@@ -67,6 +61,10 @@ def create_app(database=None, secure_cookie=None):
         if required and not user:
             raise Problem(401,'Allow site cookies and start a new run to continue.')
         return user
+
+    @app.get('/account.html')
+    def legacy_account():
+        return RedirectResponse('/#account')
 
     @app.get('/healthz')
     def health(request: Request):
@@ -114,26 +112,25 @@ def create_app(database=None, secure_cookie=None):
     def logout(request: Request, response: Response):
         store = request.app.state.station.store
         with store.db() as db:
-            store.query(db,'DELETE FROM sessions WHERE token=?',(store.key(request.cookies.get('bsid','')),))
+            db.execute('DELETE FROM sessions WHERE token=?',(store.key(request.cookies.get('bsid','')),))
         response.delete_cookie('bsid',secure=secure,httponly=True,samesite='strict')
         return {}
 
     @app.post('/api/run')
     def run(request: Request, payload: dict, response: Response):
         station = request.app.state.station
-        world, user, guest_token = station.get_run(operator(request, False), payload.get('restart') is True)
+        world, user, guest_token = station.get_run(operator(request, False), payload.get('restart') is True,
+                                                  payload.get('run'))
         if guest_token:
             response.set_cookie('bsid',guest_token,max_age=GUEST_SESSION_SECONDS,
                                 secure=secure,httponly=True,samesite='strict')
         with world.lock:
-            return dict(user=user, **world.response())
+            return dict(user=user, control_websocket=True, **world.response())
 
     @app.post('/api/step')
     def step(request: Request, payload: dict):
         station = request.app.state.station
-        uid = operator(request)['id']
-        world = station.current({'id':uid},payload.get('run'))
-        return world.step(payload,station.store,uid)
+        return station.step(operator(request), payload)
 
     @app.websocket('/api/control')
     async def control(socket: WebSocket):
@@ -164,8 +161,7 @@ def create_app(database=None, secure_cookie=None):
                     data = json.loads(raw)
                     if not isinstance(data,dict):
                         raise ValueError
-                    world = station.current(user,data.get('run'))
-                    result = await run_in_threadpool(world.step,data,station.store,user['id'])
+                    result = await run_in_threadpool(station.step, user, data)
                     await socket.send_json(result)
                 except (ValueError,TypeError):
                     await socket.send_json({'error':'Invalid control frame.','status':400})

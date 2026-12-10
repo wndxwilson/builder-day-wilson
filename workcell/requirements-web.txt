@@ -1,5 +1,4 @@
 -r requirements.txt
 fastapi==0.162.2
 uvicorn==0.54.0
-psycopg[binary,pool]>=3.2.6,<4
 websockets>=14,<17
