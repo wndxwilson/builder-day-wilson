@@ -1,0 +1,13 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Contributions · Brickshift</title>
+<style>
+:root{font:16px system-ui;color:#172321;background:#f3f5f2}body{margin:2rem auto;padding:0 1rem;max-width:48rem}
+header{display:flex;align-items:center;justify-content:space-between}section{padding:1.25rem 0;border-top:1px solid #abb4ae}
+button,input{font:inherit;padding:.5rem .75rem}button{cursor:pointer}li{margin:.5rem 0}li button{margin-left:1rem}
+</style></head><body><header><a href="/">Workcell</a><button id="session" hidden></button></header>
+<h1>Contributions</h1><p id="status" role="status">Connecting…</p>
+<section id="profile" hidden><h2>Player handle</h2><form><label>Public handle <input id="handle" required minlength="3" maxlength="24" pattern="[A-Za-z0-9_-]{3,24}"></label> <button>Save</button></form></section>
+<section id="runs" hidden><h2>Your recordings</h2><p>Submit a verified placement to contribute its recording to the training dataset. Accepted submissions earn one point.</p><ul id="history"></ul></section>
+<section><h2>Leaderboard</h2><p id="standing"></p><ol id="leaders"></ol><button id="refresh">Refresh</button></section>
+<script type="module" src="/contributions.js"></script></body></html>

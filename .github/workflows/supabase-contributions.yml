@@ -1,0 +1,32 @@
+name: Supabase contributions
+on:
+  push:
+    paths:
+      - 'supabase/**'
+      - '.github/workflows/supabase-contributions.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  integration:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: supabase/setup-cli@v1
+        with:
+          version: 2.72.8
+      - run: pip install -r supabase/worker/requirements.txt numpy
+      - run: supabase start -x studio,imgproxy,logflare,vector,realtime,edge-runtime,supavisor
+      - name: Exercise the local API with disposable users
+        shell: bash
+        run: |
+          set -a
+          source <(supabase status -o env)
+          set +a
+          python supabase/worker/smoke.py
+      - if: always()
+        run: supabase stop --no-backup

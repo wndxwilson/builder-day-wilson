@@ -77,6 +77,14 @@ def create_app(database=None, secure_cookie=None):
         return Response(request.app.state.station.model,media_type='application/json',
                         headers={'Content-Encoding':'gzip','Cache-Control':'public, max-age=600'})
 
+    @app.get('/api/contributions/config')
+    def contributions_config():
+        url = os.getenv('SUPABASE_URL')
+        key = os.getenv('SUPABASE_PUBLISHABLE_KEY')
+        if not url or not key:
+            raise Problem(404,'Contributions are not configured.')
+        return {'url':url,'key':key}
+
     @app.get('/api/tutorial')
     def tutorial():
         return FileResponse(ROOT/'web/tutorial.json.gz',media_type='application/json',
@@ -85,7 +93,7 @@ def create_app(database=None, secure_cookie=None):
     @app.get('/api/dashboard')
     def dashboard(request: Request):
         user = operator(request,False)
-        return dict(user=user,account_login=True,**request.app.state.station.store.standings(user['id'] if user else None))
+        return dict(user=user,account_login=True,contributions=bool(os.getenv('SUPABASE_URL') and os.getenv('SUPABASE_PUBLISHABLE_KEY')),**request.app.state.station.store.standings(user['id'] if user else None))
 
     @app.post('/api/signup')
     @app.post('/api/login')
