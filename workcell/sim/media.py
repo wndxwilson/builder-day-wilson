@@ -20,7 +20,8 @@ SCHEMA = pa.schema([
     ('held', pa.bool_()), ('closed', pa.bool_()), ('forward', pa.float32()),
     ('turn', pa.float32()), ('lift', pa.float32()), ('dy', pa.float32()), ('claw', pa.string()),
 ], metadata={b'joints': ','.join(JOINTS).encode(), b'hz': str(HZ).encode(),
-             b'angle_unit': b'rad', b'length_unit': b'm', b'camera': b'browser_workcell'})
+             b'angle_unit': b'rad', b'length_unit': b'm', b'camera': b'browser_workcell',
+             b'camera_verification': b'client-supplied, unverified'})
 
 
 def decode_camera(raw):

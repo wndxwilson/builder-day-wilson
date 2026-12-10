@@ -24,6 +24,10 @@ setInterval(checkDatabase, 30000)
 let render, state, run, inFlight, camera, worker, reply, nonce
 let ready = false, saving = false, pendingSave = false, size = 0
 const checkpoint = 'brickshift-active-run-v1'
+if (!localStorage.getItem(checkpoint) && sessionStorage.getItem(checkpoint)) {
+  localStorage.setItem(checkpoint, sessionStorage.getItem(checkpoint))
+  sessionStorage.removeItem(checkpoint)
+}
 let active = false, starting = false, saved = false, expired = false
 let seq = 0, dy = 0, capture = false, attempt = 0, lastStep = 0
 let demo = [], demoIndex = -1, demoTime = 0, lastFrame = 0
@@ -153,7 +157,7 @@ async function finish() {
     const ticket = navigator.locks ? await navigator.locks.request('brickshift-first-run', open) : await open()
     if (run && run !== ticket.run) throw new Error('Restore the browser session that started this upload.')
     run = ticket.run
-    sessionStorage.setItem(checkpoint, JSON.stringify({nonce, run}))
+    localStorage.setItem(checkpoint, JSON.stringify({nonce, run}))
     if (!ticket.saved) {
       const {body} = await readFrames(nonce, true)
       let response
@@ -170,7 +174,7 @@ async function finish() {
     saved = true
     pendingSave = false
     $('receipt').hidden = false
-    sessionStorage.removeItem(checkpoint)
+    localStorage.removeItem(checkpoint)
     await discardFrames(nonce)
     void refreshCollection()
   } catch (e) {
@@ -190,7 +194,7 @@ function takeMouse() {
 }
 
 async function openRun(restart) {
-  const previous = !restart && JSON.parse(sessionStorage.getItem(checkpoint) || 'null')
+  const previous = !restart && JSON.parse(localStorage.getItem(checkpoint) || 'null')
   const next = previous?.nonce || newNonce()
   const log = await readFrames(next)
   let pose = await physics({type:'reset', offset:brickOffset(next)})
@@ -201,7 +205,7 @@ async function openRun(restart) {
   size = log.bytes
   saved = false
   demo = []
-  sessionStorage.setItem(checkpoint, JSON.stringify({nonce, run}))
+  localStorage.setItem(checkpoint, JSON.stringify({nonce, run}))
   applyPose(pose)
   $('receipt').hidden = true
   if (old && old !== next) await discardFrames(old)
@@ -347,11 +351,12 @@ $('confirm-restart').onclick = () => { $('discard').close(); void start(true) }
 
 async function boot() {
   try {
-    const [data] = await Promise.all([api('model'), createWorker(), clearOldFrames()])
+    const activeNonce = JSON.parse(localStorage.getItem(checkpoint) || 'null')?.nonce
+    const [data] = await Promise.all([api('model'), createWorker(), clearOldFrames(activeNonce)])
     render = createView($('scene'),$('wrist-view'),data.model)
     state = data.state
     render(state)
-    if (sessionStorage.getItem(checkpoint)) {
+    if (localStorage.getItem(checkpoint)) {
       await openRun(false)
       if (pendingSave) void finish()
     }

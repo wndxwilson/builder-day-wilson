@@ -24,9 +24,17 @@ export function newNonce() {
   const random = crypto.getRandomValues(new Uint8Array(10))
   return Date.now().toString(16).padStart(12, '0') + [...random].map(n => n.toString(16).padStart(2,'0')).join('')
 }
-export function clearOldFrames() {
+export function clearOldFrames(activeNonce) {
   const cutoff = (Date.now() - 7*86400000).toString(16).padStart(12, '0')
-  return transaction('readwrite', store => store.delete(IDBKeyRange.upperBound([cutoff])))
+  return transaction('readwrite', store => {
+    const scan = store.openCursor(IDBKeyRange.upperBound([cutoff]))
+    scan.onsuccess = () => {
+      const cursor = scan.result
+      if (!cursor) return
+      if (cursor.key[0] !== activeNonce) cursor.delete()
+      cursor.continue()
+    }
+  })
 }
 export function discardFrames(nonce) {
   return transaction('readwrite', store => store.delete(range(nonce)))

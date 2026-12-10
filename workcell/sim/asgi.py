@@ -117,18 +117,22 @@ def create_app(database=None, secure_cookie=None):
         receipt = {'run':episode, 'saved':True}
         if await run_in_threadpool(store.has_episode, user['id'], episode):
             return receipt
-        lock = request.app.state.finishing
-        if lock.locked():
-            return JSONResponse({'error':'Another recording is saving. Retry shortly.'}, status_code=503,
-                                headers={'Retry-After':'2'})
-        async with lock:
-            with TemporaryFile() as source:
+        with TemporaryFile() as source:
+            try:
                 size = 0
-                async for chunk in request.stream():
-                    size += len(chunk)
-                    if size > MAX_UPLOAD:
-                        raise Problem(413, 'Recording is too large.')
-                    await run_in_threadpool(source.write, chunk)
+                async with asyncio.timeout(120):
+                    async for chunk in request.stream():
+                        size += len(chunk)
+                        if size > MAX_UPLOAD:
+                            raise Problem(413, 'Recording is too large.')
+                        await run_in_threadpool(source.write, chunk)
+            except TimeoutError:
+                raise Problem(408, 'Upload timed out. Retry saving.') from None
+            lock = request.app.state.finishing
+            if lock.locked():
+                return JSONResponse({'error':'Another recording is saving. Retry shortly.'}, status_code=503,
+                                    headers={'Retry-After':'2'})
+            async with lock:
                 source.seek(0)
                 await run_in_threadpool(verify_and_save, store, user, episode, offset, source)
         return receipt

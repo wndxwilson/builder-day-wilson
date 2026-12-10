@@ -40,6 +40,8 @@ class BrowserRecording(unittest.TestCase):
         self.assertEqual(captured['video_frames'], captured['frames'])
         record, rows = captured['record'], captured['table']
         self.assertTrue(record['success'])
+        self.assertEqual(record['camera_verification'], 'client-supplied, unverified')
+        self.assertEqual(rows.schema.metadata[b'camera_verification'], b'client-supplied, unverified')
         self.assertEqual(record['hz'], 25)
         self.assertEqual(record['engine_version'], '3.17.0')
         self.assertEqual(rows['frame_index'].to_pylist(), list(range(117)))

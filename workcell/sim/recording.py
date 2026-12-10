@@ -75,7 +75,7 @@ def verify_and_save(store, user, episode, offset, source):
         header = dict(schema='brickshift.episode.v1', episode_id=episode, task='SO-101 place brick in bin',
                       operator=user['name'], engine='MuJoCo', hz=HZ, joints=JOINTS, angle_unit='rad',
                       length_unit='m', brick_quaternion='wxyz', grasp='proximity-assisted weld',
-                      runtime='browser-wasm-v1', **json.loads(rows.readline()))
+                      runtime='browser-wasm-v1', camera_verification='client-supplied, unverified', **json.loads(rows.readline()))
         from sim.media import RunMedia, decode_camera
         media = RunMedia()
         try:
