@@ -12,7 +12,6 @@ from tempfile import TemporaryFile
 from sim.store import Problem
 
 ROOT = Path(__file__).resolve().parents[1]
-VERSION = '3.17.0'
 ASSETS = ROOT / 'web/assets'
 HZ = 25
 JOINTS = ('shoulder_pan', 'shoulder_lift', 'elbow_flex', 'wrist_flex', 'wrist_roll', 'gripper')

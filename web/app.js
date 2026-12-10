@@ -9,6 +9,18 @@ const clicks = []
 const touch = matchMedia('(pointer:coarse)').matches
 const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)')
 
+async function checkDatabase() {
+  try {
+    const response = await fetch('/healthz', {cache: 'no-store', signal: AbortSignal.timeout(10000)})
+    if (!response.ok || (await response.json()).status !== 'ready') throw new Error('Unavailable')
+    $('database-status').textContent = 'Database: connected'
+  } catch {
+    $('database-status').textContent = 'Database: unavailable'
+  }
+}
+checkDatabase()
+setInterval(checkDatabase, 30000)
+
 let render, state, run, inFlight, camera, worker, reply, nonce
 let ready = false, saving = false, pendingSave = false, size = 0
 const checkpoint = 'brickshift-active-run-v1'

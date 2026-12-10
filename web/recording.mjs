@@ -37,7 +37,12 @@ export async function appendFrame(nonce, seq, motion, camera, bytes) {
   if (jpeg.size > 72*1024) throw new Error('Camera frame exceeds the recording limit.')
   const packet = new Blob([JSON.stringify({...motion, bytes:jpeg.size}) + '\n', jpeg])
   if (bytes + packet.size > MAX_BYTES) throw new Error('Recording size limit reached. Restart the run.')
-  await transaction('readwrite', store => store.put({motion, packet}, [nonce, seq]))
+  try {
+    await transaction('readwrite', store => store.add({motion, packet}, [nonce, seq]))
+  } catch (e) {
+    if (e.name === 'ConstraintError') throw new Error('Another tab recorded this frame. Reload to resume it.')
+    throw e
+  }
   return packet.size
 }
 export async function readFrames(nonce, upload = false) {
