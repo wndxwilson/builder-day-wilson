@@ -11,6 +11,7 @@ import zipfile
 try:
     from fastapi.testclient import TestClient
     from sim.asgi import create_app
+    from sim.store import Problem
 except ModuleNotFoundError as exc:
     if exc.name not in ('fastapi','starlette','httpx'):
         raise
@@ -47,7 +48,21 @@ class HostedGame(unittest.TestCase):
                     self.assertTrue(tick(1,claw='close')['state']['held'])
                     tick(17,lift=1);tick(6);tick(5,forward=-1);tick(15,turn=1);tick(7)
                     tick(8,lift=-1);tick(7);tick(1,claw='open')
-                    self.assertTrue(tick(40,lift=1)['saved'])
+                    def interrupt_save(*args):
+                        raise Problem(503, 'Storage unavailable')
+
+                    store = c.app.state.station.store
+                    with patch.object(store, 'save', side_effect=interrupt_save):
+                        for _ in range(40):
+                            socket.send_json(dict(run=run['run'], seq=seq, lift=1))
+                            reply = socket.receive_json()
+                            if reply.get('status') == 503:
+                                break
+                            seq = reply['seq']
+                        else:
+                            self.fail('Expected the completed placement to attempt a save')
+                    self.assertEqual(c.get('/api/dashboard').json()['total'], before)
+                    self.assertTrue(tick(1,lift=1)['saved'])
                 reply=c.post('/api/step',json=dict(run=run['run'],seq=seq-1)).json()
                 self.assertEqual(reply['seq'],seq)
                 dashboard=c.get('/api/dashboard').json()

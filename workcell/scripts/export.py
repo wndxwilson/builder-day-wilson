@@ -1,16 +1,47 @@
-"""Download the full competition dataset from the host machine."""
+"""Export verified competition recordings from SQLite or PostgreSQL."""
 import argparse
 from pathlib import Path
-from sim.store import Store
+from tempfile import TemporaryDirectory
 
-parser = argparse.ArgumentParser()
-parser.add_argument('output', type=Path)
-parser.add_argument('--database', type=Path, default=Path('data/brickshift.sqlite'))
-args = parser.parse_args()
-if not args.database.is_file():
-    parser.error('The competition database does not exist.')
-if args.output.exists():
-    parser.error('Choose a new output path.')
-with args.output.open('xb') as output:
-    Store(args.database).export(destination=output)
-print(args.output)
+from sim.store import Store, configured_database
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('output', type=Path)
+    parser.add_argument('--database', help='SQLite file. Hosted exports use SUPABASE_DB_URL or DATABASE_URL.')
+    parser.add_argument('--format', choices=('raw', 'lerobot'), default='raw')
+    parser.add_argument('--repo-id', default='brickshift/so101-sim', help='Local LeRobot dataset identifier.')
+    parser.add_argument('--state-only', action='store_true', help='Export LeRobot without rendering camera videos.')
+    args = parser.parse_args()
+    if args.state_only and args.format != 'lerobot':
+        parser.error('--state-only requires --format lerobot.')
+    if args.output.exists():
+        parser.error('Choose a new output path.')
+
+    database = args.database or configured_database() or 'data/brickshift.sqlite'
+    try:
+        store = Store(database, initialize=False)
+    except FileNotFoundError:
+        parser.error('The SQLite database does not exist.')
+
+    try:
+        with TemporaryDirectory(dir=args.output.parent) as temp:
+            staged = Path(temp) / args.output.name
+            if args.format == 'raw':
+                with staged.open('wb') as output:
+                    store.export(destination=output)
+            else:
+                from scripts.lerobot_export import export
+
+                export(store, staged, args.repo_id, cameras=not args.state_only)
+            if args.output.exists():
+                parser.error('The output path already exists.')
+            staged.rename(args.output)
+    finally:
+        store.close()
+    print(args.output)
+
+
+if __name__ == '__main__':
+    main()

@@ -64,9 +64,9 @@ class Run:
                 return self.response()
             if type(data.get('seq')) is not int or data['seq'] != self.seq:
                 raise Problem(409,'This run changed. Reload the workcell to reconnect.')
-            if self.seq >= HZ*600:
-                raise Problem(409,'The ten-minute run has ended. Start a fresh recording.')
             if not self.world.won:
+                if self.seq >= HZ*600:
+                    raise Problem(409,'The ten-minute run has ended. Start a fresh recording.')
                 motion = {}
                 for name in ('forward','turn','lift','dy'):
                     val = data.get(name, 0)

@@ -3,25 +3,50 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
-  <meta name="theme-color" content="#fbf8f1">
+  <meta name="theme-color" content="#162326">
   <meta name="description" content="Give a robot a hand. Guide a little robot arm, land the brick, and contribute a real demonstration to a robot training dataset.">
   <title>Brickshift · Give a robot a hand</title>
   <link rel="icon" href="/favicon.svg">
   <link rel="stylesheet" href="/style.css">
 </head>
-<body>
+<body data-page="portal">
   <header class="topbar">
     <div class="wrap nav">
-      <a class="brand" href="#workcell" aria-label="Brickshift home"><img src="/favicon.svg" alt="">Brickshift</a>
+      <a class="brand" href="#portal" aria-label="Brickshift command portal"><img src="/favicon.svg" alt="">Brickshift</a>
       <nav aria-label="Main navigation">
-        <a id="nav-work" href="#workcell" aria-current="page">Playroom</a>
+        <a id="nav-work" href="#workcell">Playroom</a>
         <a id="nav-rank" href="#leaderboard">Leaderboard</a>
       </nav>
       <button id="account" class="account">My demos</button>
     </div>
   </header>
   <main class="wrap">
-    <section id="workpage" aria-labelledby="task-title">
+    <section id="portalpage" class="cmd-portal" aria-labelledby="portal-title">
+      <div class="cmd-console">
+        <div class="cmd-bar"><span>brickshift / cmd</span><span aria-hidden="true" class="cmd-window">−　□</span></div>
+        <div class="cmd-console-body">
+          <h1 id="portal-title">Command <br>portal<span aria-hidden="true">_</span></h1>
+          <p>Drive the SO-101. Pick up the orange brick and drop it in the blue bin to add a training demonstration.</p>
+          <div class="cmd-menu" aria-label="Console commands">
+            <button type="button" data-command="play"><code>/play</code><span>Take control of the arm</span><i aria-hidden="true">↗</i></button>
+            <button type="button" data-command="demo"><code>/demo</code><span>Watch a placement</span><i aria-hidden="true">↗</i></button>
+            <a href="#leaderboard"><code>/scores</code><span>View the leaderboard</span><i aria-hidden="true">↗</i></a>
+          </div>
+          <form id="cmd-form" class="cmd-prompt">
+            <label for="cmd-input"><span aria-hidden="true">❯</span><span class="sr-only">Enter a portal command</span></label>
+            <input id="cmd-input" name="command" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="Type a command" maxlength="32">
+            <button type="submit" aria-label="Run command">Enter ↵</button>
+          </form>
+          <p class="cmd-feedback" id="cmd-feedback" role="status"></p>
+        </div>
+      </div>
+      <figure class="cmd-camera">
+        <div class="cmd-bar"><span><i class="cmd-lens" aria-hidden="true"></i>Bench camera</span><span>SO-101</span></div>
+        <video id="portal-video" tabindex="0" src="/demo.mp4" poster="/cover.jpg" controls muted playsinline preload="metadata" aria-label="Replay of the SO-101 placing a brick in the bin"></video>
+        <figcaption><span>Pick &amp; place</span><span>Demo replay</span></figcaption>
+      </figure>
+    </section>
+    <section id="workpage" aria-labelledby="task-title" hidden>
       <div class="station">
         <aside class="brief">
           <h1 id="task-title">Give a robot <em>a hand.</em></h1>

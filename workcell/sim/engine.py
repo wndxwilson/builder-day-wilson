@@ -15,7 +15,7 @@ WRIST_SENSITIVITY = .0026  # rad per vertical mouse unit
 SCENE = Path(__file__).with_name('scene.xml')
 
 
-def load_model():
+def load_model(*, export_camera=False):
     spec = mj.MjSpec.from_file(str(SCENE))
     grip = spec.body('gripper')
     grip.add_site(name='fps_tip', pos=[0.008, 0, -0.088], size=[0.002, 0, 0], group=4)
@@ -26,6 +26,14 @@ def load_model():
     right = np.cross([0., -1., 0.], z_axis)
     right /= np.linalg.norm(right)
     grip.add_camera(name='fps_wrist', pos=eye, xyaxes=np.r_[right, np.cross(z_axis, right)], fovy=66)
+    if export_camera:
+        eye = np.array([.37, -.54, .315])
+        z_axis = eye - [.114, 0, .086]
+        z_axis /= np.linalg.norm(z_axis)
+        right = np.cross([0., 0., 1.], z_axis)
+        right /= np.linalg.norm(right)
+        spec.worldbody.add_camera(name='dataset_front', pos=eye,
+                                  xyaxes=np.r_[right, np.cross(z_axis, right)], fovy=33)
     # The manufacturer's convex jaw hulls fill the gap. Give the fingers separate contact pads.
     for body, mesh, pos, size in (
         (grip, 'wrist_roll_follower_so101_v1', [-0.0155, 0, -0.082], [0.0065, 0.008, 0.022]),

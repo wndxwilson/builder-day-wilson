@@ -14,7 +14,7 @@ from starlette.concurrency import run_in_threadpool
 
 from sim.server import ROOT, Station
 from sim.members import session
-from sim.store import Problem, Store, GUEST_SESSION_SECONDS
+from sim.store import Problem, Store, GUEST_SESSION_SECONDS, configured_database
 
 
 def create_app(database=None, secure_cookie=None):
@@ -24,9 +24,9 @@ def create_app(database=None, secure_cookie=None):
 
     @asynccontextmanager
     async def lifespan(app):
-        target = database or os.getenv('DATABASE_URL')
+        target = database or configured_database()
         if target is None:
-            raise RuntimeError('Configure DATABASE_URL to store the shared competition.')
+            raise RuntimeError('Configure SUPABASE_DB_URL or DATABASE_URL to store the shared competition.')
         store = await run_in_threadpool(Store,target)
         try:
             app.state.station = await run_in_threadpool(Station,store,int(os.getenv('WORKCELL_CAPACITY','3')))

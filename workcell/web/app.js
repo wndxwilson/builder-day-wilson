@@ -221,6 +221,12 @@ async function start(restart=false){
   // Request capture directly inside the user gesture, before awaiting the simulator.
   takeMouse();paint()
   try{
+    if(!render || !dash || !state){
+      await startup
+      if(!render || !dash || !state || ticket!==generation || document.hidden || $('workpage').hidden){
+        pause();return
+      }
+    }
     if(inFlight) await inFlight
     if(!run || restart || saved || forceNew){
       const openRun=()=>api('run',{restart:restart||saved||forceNew})
@@ -232,7 +238,7 @@ async function start(restart=false){
       retry=null;forceNew=false;accept(result)
       if(result.saved && !restart){starting=false;pause();await dashboard();return}
     }
-    if(ticket!==generation || document.hidden || location.hash==='#leaderboard'){
+    if(ticket!==generation || document.hidden || $('workpage').hidden){
       pause();return
     }
     active=true;lastTick=0;openChannel()
@@ -312,17 +318,65 @@ document.querySelectorAll('[data-cam]').forEach(b=>b.onclick=()=>changeCamera(b.
 function suspend(){if(starting)generation++;pause()}
 window.addEventListener('blur',suspend)
 document.addEventListener('visibilitychange',()=>{if(document.hidden)suspend()})
+function bindPortal(play) {
+  const input = $('cmd-input')
+  const feedback = $('cmd-feedback')
+  const preview = $('portal-video')
+
+  function execute(value) {
+    const command = value.trim().toLowerCase().replace(/^\//, '')
+    feedback.textContent = ''
+    switch (command) {
+      case 'play':
+        play()
+        break
+      case 'demo':
+        preview.currentTime = 0
+        preview.play().catch(() => { feedback.textContent = 'Press play on the bench camera to watch.' })
+        preview.focus({preventScroll:true})
+        preview.scrollIntoView?.({block:'nearest'})
+        break
+      case 'scores':
+        location.hash = 'leaderboard'
+        break
+      default:
+        feedback.textContent = command && command !== 'help'
+          ? 'Unknown command. Try /play, /demo, or /scores.'
+          : 'Choose /play, /demo, or /scores.'
+    }
+  }
+
+  $('cmd-form').onsubmit = event => {
+    event.preventDefault()
+    input.select()
+    execute(input.value)
+  }
+  document.querySelectorAll('[data-command]').forEach(button => {
+    button.onclick = () => execute(button.dataset.command)
+  })
+}
 function route(){
-  const leaderboard=location.hash==='#leaderboard'
-  if(leaderboard) suspend()
-  $('rankpage').hidden=!leaderboard;$('workpage').hidden=leaderboard
-  for(const [item,current] of [[$('nav-rank'),leaderboard],[$('nav-work'),!leaderboard]]){
-    if(current) item.setAttribute('aria-current','page')
+  const page = location.hash === '#leaderboard' ? 'leaderboard'
+    : !location.hash || location.hash === '#portal' ? 'portal' : 'workcell'
+  if(page!=='workcell') suspend()
+  if(page!=='portal') $('portal-video').pause()
+  document.body.dataset.page=page
+  document.querySelector('meta[name="theme-color"]').content=page==='portal'?'#162326':'#fbf8f1'
+  $('portalpage').hidden=page!=='portal'
+  $('rankpage').hidden=page!=='leaderboard'
+  $('workpage').hidden=page!=='workcell'
+  for(const [item,name] of [[document.querySelector('.brand'),'portal'],[$('nav-rank'),'leaderboard'],[$('nav-work'),'workcell']]){
+    if(name===page) item.setAttribute('aria-current','page')
     else item.removeAttribute('aria-current')
   }
-  if(leaderboard) dashboard().catch(e=>{$('empty').hidden=false;$('empty').textContent=errorText(e)})
-  else draw()
+  if(page==='leaderboard') dashboard().catch(e=>{$('empty').hidden=false;$('empty').textContent=errorText(e)})
+  if(page==='workcell') draw()
 }
+bindPortal(() => {
+  history.pushState(null,'','#workcell')
+  route()
+  if (!starting && !active) void start()
+})
 window.addEventListener('hashchange',route)
 let initial=null
 async function boot(){
@@ -333,5 +387,8 @@ async function boot(){
     draw();paint()
   }catch(e){error='Could not open the simulation. Use a desktop browser with WebGL 2, then reload. '+errorText(e);paint();$('start').textContent='Workcell unavailable'}
 }
-route();void boot();requestAnimationFrame(frame)
-if(!document.hidden && location.hash!=='#leaderboard' && !matchMedia('(prefers-reduced-motion: reduce)').matches) void playPreview()
+route();const startup=boot();requestAnimationFrame(frame)
+if(!document.hidden && !matchMedia('(prefers-reduced-motion: reduce)').matches){
+  if(!$('portalpage').hidden) $('portal-video').play().catch(()=>{})
+  else if(!$('workpage').hidden) void playPreview()
+}

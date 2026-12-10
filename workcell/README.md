@@ -2,7 +2,9 @@
 
 [Deploy the website on Render](https://render.com/deploy?repo=https://github.com/wndxwilson/builder-day-wilson)
 
-The blueprint at the repository root provisions a Singapore web service and a private PostgreSQL database. Review and approve it in your own Render workspace. When deployment completes, open the HTTPS address shown for **brickshift-playroom**. Every visitor uses the same leaderboard. The blueprint selects free instances. Render's free database currently expires after 30 days, so export the event data or move to a longer-lived database before expiry.
+The blueprint creates one free Docker web service in Singapore and uses your existing Supabase PostgreSQL database. In Supabase, open **Connect → Session pooler**, copy the URI for port 5432, substitute the URL-encoded database password for the placeholder, and add `sslmode=require` to the query string. Open the Render deployment link above and enter this URI in the secret field `SUPABASE_DB_URL`. For an existing service, set the secret under **Environment** before syncing the blueprint.
+
+Once the service is live, open its HTTPS address and check that `/healthz` returns `{"status":"ready"}`. At the command portal, choose `/play` to start a guest run. A successful placement adds one recording to **My demos** and one point to the shared leaderboard.
 
 ## How it runs
 
@@ -12,9 +14,23 @@ The service keeps in-progress worlds in one Uvicorn process. Three active worlds
 
 ## Database and host settings
 
-The blueprint supplies DATABASE_URL through Render's private database connection. Another PostgreSQL host, including Supabase, can supply this variable instead. The role needs permission to create the dedicated brickshift_web schema, tables, and indexes. Keep the database connection string in server environment variables. The schema is intended for the application server only. Account login uses secure, HTTP-only cookies over HTTPS.
+The service and exporter read `SUPABASE_DB_URL`, with `DATABASE_URL` as a fallback. Use a database role that owns or can initialize the `brickshift_web` schema. At startup the service applies [the idempotent migration](supabase/migrations/20261210120000_brickshift_pipeline.sql). Keep the schema outside Supabase's exposed Data API schemas. The browser uses the existing Brickshift session cookie.
+
+Changing the connection starts the app against the tables in the new database. Export the existing database first if it contains competition runs. Changing the connection does not copy scores, sessions or episodes.
 
 For another container host, build the Dockerfile in this directory and supply DATABASE_URL and PORT. Send both HTTPS and WebSocket upgrades through the same reverse proxy. Keep one worker per instance. The health path is /healthz.
+
+## Export verified runs
+
+A run earns one point after the server verifies the placement and commits the episode. The export reads those same rows. Export on a trusted workstation or worker with the hosted database URI in its environment, or pass `--database` with an existing SQLite file.
+
+```sh
+python -m scripts.export brickshift-raw.zip
+python -m pip install 'lerobot==0.4.4'
+python -m scripts.export brickshift-lerobot --format lerobot
+```
+
+The LeRobot v3 dataset contains six joint positions and matching position commands at 25 Hz of simulation time. The first observation comes from the initial state and each later observation comes from the preceding step. The front and wrist videos reconstruct both views from the recorded poses on the export machine. For headless Linux, configure a MuJoCo OpenGL backend such as `MUJOCO_GL=egl`. Use `--state-only` if a rendering context is unavailable. The export stays local and excludes player handles and authentication data. Keep the raw backup private because it includes the public handles of contributors.
 
 ## Test
 

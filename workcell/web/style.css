@@ -180,3 +180,52 @@ dialog p { color: var(--muted); margin-bottom: 16px; }
 .touch-pad{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:5px;padding:10px}
 .touch-pad button{min-height:40px;border:1px solid #ccbeaa;border-radius:8px;color:#2d352f;background:#fbf8f1;font:600 13px system-ui;touch-action:none;user-select:none}
 .touch-pad button:active{background:#f9b384}
+
+/* The console is the entry screen. The workbench keeps its own play controls. */
+body[data-page="portal"] {
+  --console-bg: #162326;
+  --console-line: #384b4b;
+  --console-ink: #e9f2e9;
+  --console-mint: #a7efbc;
+  background: var(--console-bg);
+  color: var(--console-ink);
+  min-height: 100vh;
+}
+body[data-page="portal"] .topbar, body[data-page="portal"] footer { border-color: var(--console-line); }
+body[data-page="portal"] .brand, body[data-page="portal"] .topbar .account { color: var(--console-ink); }
+body[data-page="portal"] nav a, body[data-page="portal"] footer { color: #bccac4; }
+body[data-page="portal"] .topbar .account:hover, body[data-page="portal"] nav a:hover { background: #2c4141; }
+.cmd-portal { --command-type: "IBM Plex Mono", ui-monospace, Menlo, Consolas, monospace; display: grid; grid-template-columns: minmax(285px,.88fr) minmax(0,1.35fr); gap: clamp(17px,3vw,44px); align-items: start; padding-top: clamp(28px,5vw,74px); }
+.cmd-console, .cmd-camera { min-width: 0; background: #18292a; border: 1px solid var(--console-line); border-radius: 12px; overflow: hidden; }
+.cmd-bar, .cmd-camera figcaption { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 11px 16px; color: #b5c7bf; font: 12px/1.4 var(--command-type); }
+.cmd-bar { background: #213233; border-bottom: 1px solid var(--console-line); }
+.cmd-window { color: #849995; }
+.cmd-console-body { padding: clamp(18px,2.6vw,38px); }
+.cmd-console-body h1 { margin: 0; color: #f2f2de; font: 650 clamp(46px,4.6vw,78px)/1.01 var(--command-type); letter-spacing: -.087em; }
+.cmd-console-body h1 span { color: var(--console-mint); }
+.cmd-console-body > p { margin-top: 17px; max-width: 40ch; color: #c8d6cd; font-size: 15px; }
+.cmd-menu { display: grid; gap: 2px; margin: 22px 0 16px; }
+.cmd-menu > * { width: 100%; display: grid; grid-template-columns: 7ch 1fr auto; align-items: center; gap: 12px; border: 0; border-top: 1px solid var(--console-line); background: transparent; color: var(--console-ink); padding: 12px 2px; text-align: left; text-decoration: none; font-size: 14px; }
+.cmd-menu > *:last-child { border-bottom: 1px solid var(--console-line); }
+.cmd-menu code { color: var(--console-mint); font: 600 15px var(--command-type); }
+.cmd-menu i { color: #8fb9a6; font-style: normal; }
+.cmd-menu > *:hover { background: #233a36; }
+.cmd-prompt { display: flex; align-items: center; gap: 9px; padding: 5px 6px 5px 12px; border-radius: 6px; border: 1px solid #587765; background: #10201e; }
+.cmd-prompt label { color: var(--console-mint); }
+.cmd-prompt input { width: 0; min-width: 0; flex: 1; border: 0; padding: 7px 0; background: transparent; color: #eaffed; font: 14px var(--command-type); }
+.cmd-prompt input::placeholder { color: #a4b7ac; }
+.cmd-prompt button { border: 1px solid #516958; background: #2b4237; color: #deefe2; border-radius: 4px; padding: 5px 8px; font: 12px var(--command-type); }
+.cmd-console-body .cmd-feedback { color: #f3bf95; font-size: 13px; margin-top: 8px; }
+.cmd-feedback:empty { display: none; }
+.cmd-camera video { display: block; width: 100%; aspect-ratio: 1080/690; object-fit: contain; background: #cfe3e4; }
+.cmd-camera figcaption { border-top: 1px solid var(--console-line); }
+.cmd-lens { display: inline-block; width: 8px; height: 8px; margin-right: 7px; border-radius: 50%; border: 1px solid #a0c9b1; }
+.sr-only { position: absolute; width: 1px; height: 1px; clip-path: inset(50%); overflow: hidden; white-space: nowrap; }
+@media (max-width: 720px) {
+  .cmd-portal { grid-template-columns: minmax(0,1fr); gap: 15px; padding-top: 18px; }
+  .cmd-console-body h1 { font-size: clamp(32px,7vw,44px); }
+  .cmd-console-body h1 br { display: none; }
+  .cmd-console-body > p { margin-top: 10px; }
+  .cmd-menu { margin: 12px 0; }
+  .cmd-menu > * { padding: 9px 2px; }
+}
