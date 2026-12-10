@@ -86,12 +86,16 @@ class Backend:
         return f"{self.url}/storage/v1/object/{prefix}{BUCKET}/{UUID(str(owner))}/{UUID(str(run))}/{quote(name)}"
 
     def stage(self, folder, owner, run, scene, frames):
+        from resumable import CHUNK, upload
         validate(folder, frames, 30)
         hashes = {name: digest(folder / name) for name in FILES}
         self.rpc("register_run", {"p_id": run, "p_user_id": owner, "p_frames": frames,
                                   "p_fps": 30, "p_scene_version": scene, "p_sha256": hashes})
         for name in FILES:
             mime = "video/mp4" if name.endswith(".mp4") else "application/octet-stream"
+            if (folder / name).stat().st_size > CHUNK:
+                upload(self, folder/name, owner, run, name, mime, hashes[name])
+                continue
             with (folder / name).open("rb") as data:
                 result = self.http.post(self.object_url(owner, run, name), data=data,
                                         headers={"Content-Type": mime, "x-upsert": "false"}, timeout=180)

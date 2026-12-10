@@ -70,6 +70,26 @@ def main():
         folder = Path(tmp)
         fixtures(folder)
         validate(folder, 3, 30)
+        from resumable import CHUNK, upload
+        from unittest.mock import patch
+        large = folder / "resumable-test.mp4"
+        large.write_bytes(os.urandom(CHUNK + 1024))
+        checksum = digest(large)
+        probe = str(uuid4())
+        original = backend.http.patch
+        def interrupt(url, **kwargs):
+            if kwargs["headers"]["Upload-Offset"] != "0":
+                raise requests.ConnectionError("Simulated interrupted transfer")
+            return original(url, **kwargs)
+        with patch.object(backend.http,"patch",side_effect=interrupt):
+            try:
+                upload(backend,large,owner,probe,"front.mp4","video/mp4",checksum)
+            except requests.ConnectionError:
+                pass
+            else:
+                raise AssertionError("Expected interrupted transfer")
+        upload(backend,large,owner,probe,"front.mp4","video/mp4",checksum)
+        assert backend.object_digest(owner,probe,"front.mp4") == checksum
         params = {"p_id":run, "p_user_id":owner, "p_frames":3, "p_fps":30, "p_scene_version":"ci",
                   "p_sha256":{name:digest(folder / name) for name in FILES}}
         assert 400 <= rpc("register_run", params, token=token).status_code < 500

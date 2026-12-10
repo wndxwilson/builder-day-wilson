@@ -15,7 +15,7 @@ From the repository root, run `supabase start` with Docker running. First startu
 
 ## Play and submit
 
-A configured workcell records new attempts at 30 Hz. Complete a placement, open **Controls and runs → Dataset contributions**, sign in, save a unique handle, then click **Submit this recording**. The app uploads the verified numerical source to private storage before acknowledging the submission. The worker renders both cameras from the recorded pre-action poses, writes Parquet and MP4, validates the stored artifacts, and awards the point. Refresh the contributions page to see the outcome. To export 30 Hz episodes using the existing workcell exporter, pass `--format lerobot --fps 30`.
+A configured workcell records new attempts at 30 Hz. Complete a placement, open **Controls and runs → Dataset contributions**, sign in, save a unique handle, then click **Submit this recording**. The app uploads the verified numerical source to private storage before acknowledging the submission. The worker renders both cameras from the recorded pre-action poses, writes Parquet and MP4, validates the stored artifacts, and awards the point. Refresh the contributions page to see the outcome. The SQLite exporter includes local placements independently of contribution approval. For a 30 Hz local export, pass `--format lerobot --fps 30`.
 
 ## Recorder contract
 
@@ -33,7 +33,7 @@ python supabase/worker/recordings.py stage /path/to/verified-run \
   --owner "$CONTRIBUTOR_UUID" --run "$RUN_UUID" --scene "$SCENE_VERSION" --frames "$FRAME_COUNT"
 ```
 
-The stage command validates the files, registers their SHA-256 hashes, then writes immutable objects under `brickshift-recordings/<user-uuid>/<run-uuid>/`. Retrying with identical files is safe. The included worker handles submissions from the game; a separate trusted recorder may use this command directly. Browser sign-in alone does not associate a legacy SQLite account or turn an old recording into a qualifying run.
+The stage command validates the files, registers their SHA-256 hashes, then writes immutable objects under `brickshift-recordings/<user-uuid>/<run-uuid>/`. Retrying with identical files is safe. Files over 6 MiB use resumable Storage uploads. Mount a private persistent directory at `BRICKSHIFT_UPLOAD_CACHE` to keep upload offsets across worker container replacements. [Resumable uploads](https://supabase.com/docs/guides/storage/uploads/resumable-uploads) The included worker handles submissions from the game; a separate trusted recorder may use this command directly. Browser sign-in alone does not associate a legacy SQLite account or turn an old recording into a qualifying run.
 
 For directly staged recordings, the player chooses **Submit run**. Submission checks ownership and complete uploads. The worker reads the stored bytes, verifies checksums, timestamps, dimensions and lengths, then accepts or rejects the run. Each accepted run earns one point. Equal counts share rank. The SQL function returns the top 50 plus the caller's own standing.
 
