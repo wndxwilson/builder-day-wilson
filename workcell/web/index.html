@@ -1,0 +1,113 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="theme-color" content="#fbf8f1">
+  <meta name="description" content="Give a robot a hand. Guide a little robot arm, land the brick, and contribute a real demonstration to a robot training dataset.">
+  <title>Brickshift · Give a robot a hand</title>
+  <link rel="icon" href="/favicon.svg">
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="wrap nav">
+      <a class="brand" href="#workcell" aria-label="Brickshift home"><img src="/favicon.svg" alt="">Brickshift</a>
+      <nav aria-label="Main navigation">
+        <a id="nav-work" href="#workcell" aria-current="page">Playroom</a>
+        <a id="nav-rank" href="#leaderboard">Leaderboard</a>
+      </nav>
+      <button id="account" class="account">My demos</button>
+    </div>
+  </header>
+  <main class="wrap">
+    <section id="workpage" aria-labelledby="task-title">
+      <div class="station">
+        <aside class="brief">
+          <h1 id="task-title">Give a robot <em>a hand.</em></h1>
+          <p>Guide the arm, pick up the orange brick, and drop it in the blue bin. Each successful run helps build a robot training dataset.</p>
+          <div class="entry-actions">
+            <button id="start" class="primary" disabled>Loading robot…</button>
+            <button id="tutorial" class="demo-button" aria-pressed="false"><span class="play-icon" aria-hidden="true"></span><span id="watch-label">Watch demo</span></button>
+          </div>
+          <div id="message" role="status"></div>
+          <div class="run-actions" id="run-actions" hidden>
+            <button id="restart" class="text-button">Restart run</button>
+            <a id="download" hidden>Download demo</a>
+          </div>
+          <ol id="stages" class="stages" aria-label="Placement progress">
+            <li><b>Reach</b></li><li><b>Grip</b></li><li><b>Place</b></li>
+          </ol>
+        </aside>
+        <section class="monitor" aria-label="Robot workbench">
+          <div id="viewport" tabindex="0" aria-label="SO-101 robot simulation, keyboard and mouse control">
+            <div id="scene"></div>
+            <video id="demo-video" preload="none" muted playsinline hidden aria-label="A recorded demonstration of the robot placing the orange brick in the blue bin"></video>
+            <div class="camera-bar">
+              <span class="camera-label"><i aria-hidden="true"></i><b id="cam-title">Workbench</b></span>
+              <span class="mode" id="phase">Ready</span>
+            </div>
+            <div id="reticle" hidden></div>
+            <div id="callout" class="callout" hidden></div>
+            <div class="cam-switch" aria-label="Choose camera">
+              <button data-cam="bench" aria-pressed="true">Bench</button>
+              <button data-cam="wrist" aria-pressed="false">Wrist</button>
+            </div>
+          </div>
+          <div id="touch-pad" class="touch-pad" aria-label="Touch controls" hidden>
+            <button data-key="KeyW">Reach</button><button data-key="KeyS">Retract</button>
+            <button data-key="KeyA">Left</button><button data-key="KeyD">Right</button>
+            <button data-key="KeyQ">Lift</button><button data-key="KeyE">Lower</button>
+            <button data-tilt="-22">Tilt up</button><button data-tilt="22">Tilt down</button>
+            <button data-jaw="close">Grip</button><button data-jaw="open">Release</button>
+          </div>
+          <div class="statusbar"><b>SO-101</b><span id="jaw">Gripper open</span><span id="frames" hidden>0 frames</span><span id="clock" hidden>00:00.0</span></div>
+        </section>
+      </div>
+
+      <section id="highlights" class="highlights" hidden aria-label="Saved run highlights">
+        <h2>Your demonstration</h2>
+        <div id="snapshots"></div>
+      </section>
+
+      <section class="guide" aria-labelledby="guide-title">
+        <div class="guide-heading"><h2 id="guide-title">Get a feel for the controls</h2><span>Keyboard &amp; mouse</span></div>
+        <div class="guide-cards">
+          <article class="guide-card reach">
+            <div class="mini-art key-art" aria-hidden="true"><div><i>W</i><i>A</i><i>S</i><i>D</i></div></div>
+            <div><h3>Move the arm</h3><p><b>W / S</b> to reach or retract, <b>A / D</b> to turn, and <b>Q / E</b> to lift or lower.</p></div>
+          </article>
+          <article class="guide-card tilt">
+            <div class="mini-art mouse-art" aria-hidden="true"><i class="mouse"></i><i class="vertical-arrow">↕</i></div>
+            <div><h3>Tilt the wrist</h3><p>Move your mouse <b>up or down</b> to line up the gripper with the brick.</p></div>
+          </article>
+          <article class="guide-card grab">
+            <div class="mini-art brick-art" aria-hidden="true"><div class="toy-brick"><i></i><i></i><i></i><i></i><i></i><i></i></div></div>
+            <div><h3>Grab and release</h3><p><b>Left-click</b> to grip the brick. <b>Right-click</b> to drop it in the bin.</p></div>
+          </article>
+        </div>
+        <div class="guide-foot"><span><kbd>C</kbd> Switch camera</span><span><kbd>Esc</kbd> Pause</span></div>
+      </section>
+    </section>
+
+    <section id="rankpage" hidden aria-labelledby="rank-title">
+      <div class="rank-head"><div><h1 id="rank-title">The <em>leaderboard.</em></h1><p>Every successful placement counts as one demonstration.</p></div>
+      <div class="score"><b id="all-total">0</b><span>Shared demos</span></div></div>
+      <div class="board"><table><thead><tr><th>Rank</th><th>Player</th><th>Demos</th><th>Frames</th></tr></thead><tbody id="rows"></tbody></table>
+      <div id="empty">The board is ready for its first player. Land a brick to add your name.</div></div>
+      <p id="my-rank"></p><a class="primary inline" href="#workcell">Back to the playroom</a>
+    </section>
+    <footer><span>Brickshift</span><span>Your saved demos <b id="my-total">0</b></span></footer>
+  </main>
+
+  <dialog id="profile" aria-labelledby="profile-name">
+    <button type="button" class="cross" aria-label="Close dialog">×</button><h2 id="profile-name">Your demos</h2>
+    <p id="profile-stats"></p><a id="account-settings" class="text-button" href="/account.html" hidden>Manage player account</a> <a id="profile-download" hidden>Download all my demos</a>
+  </dialog>
+  <dialog id="discard" aria-labelledby="discard-title"><h2 id="discard-title">Start this run over?</h2>
+    <p>Your unfinished recording will be discarded.</p>
+    <div class="actions"><button class="account cross-cancel">Keep playing</button><button id="confirm-restart" class="primary">Restart run</button></div>
+  </dialog>
+  <script type="module" src="/app.js"></script>
+</body>
+</html>
