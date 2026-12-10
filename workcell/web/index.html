@@ -27,14 +27,14 @@
       <dt>Mouse ↑↓</dt><dd>Tilt wrist</dd>
       <dt>Left click</dt><dd>Grip brick</dd>
       <dt>Right click</dt><dd>Release brick</dd>
-      <dt>Esc</dt><dd>Pause</dd>
+      <dt>Esc</dt><dd>Pause / reset</dd>
     </dl>
   </aside>
   <figure class="wrist" aria-label="Live wrist camera">
     <figcaption><i aria-hidden="true"></i>Wrist camera</figcaption>
     <div id="wrist-view"><span aria-hidden="true" class="crosshair"></span></div>
   </figure>
-  <button id="launch" class="primary" disabled>Start recording</button>
+  <button id="launch" class="primary" disabled>Start playing</button>
   <div class="receipt" id="receipt" hidden role="status">
     <span class="brick-bin" aria-hidden="true"><i></i></span>
     <span class="spark-ring" id="sparks" aria-hidden="true"></span>
@@ -66,7 +66,7 @@
   <dl>
     <dt>W / S</dt><dd>Reach / retract</dd><dt>A / D</dt><dd>Turn left / right</dd>
     <dt>Q / E</dt><dd>Lift / lower</dd><dt>Mouse ↑ ↓</dt><dd>Tilt the wrist</dd>
-    <dt>Left / right click</dt><dd>Grip / release</dd><dt>Esc</dt><dd>Pause</dd>
+    <dt>Left / right click</dt><dd>Grip / release</dd><dt>Esc</dt><dd>Pause / reset</dd>
   </dl>
   <h3>Leaderboard</h3>
   <ol id="leaders"></ol>
@@ -77,8 +77,8 @@
     <button id="restart" hidden>Restart run</button></div>
 </dialog>
 <dialog id="discard" aria-labelledby="discard-title">
-  <h2 id="discard-title">Restart this run?</h2><p>The unfinished recording will be discarded.</p>
-  <div class="links"><button id="cancel-restart">Keep run</button><button id="confirm-restart" class="primary">Restart</button></div>
+  <h2 id="discard-title">Run paused</h2><p>Resume your run or reset and discard this recording.</p>
+  <div class="links"><button id="cancel-restart" class="primary">Resume run</button><button id="confirm-restart">Reset run</button></div>
 </dialog>
 <script type="module" src="/app.js"></script>
 </body>

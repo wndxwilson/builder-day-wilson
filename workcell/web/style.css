@@ -152,11 +152,14 @@ dd, #mine { color: var(--muted); }
   left: 50%;
   transform: translate(-50%, -50%);
   z-index: 2;
-  padding: 13px 24px;
+  padding: 16px 30px;
   white-space: nowrap;
-  font-size: 17px;
+  font-size: 19px;
+  border: 2px solid #7b4326;
+  border-radius: 12px;
   box-shadow: 0 3px 0 #92542e, 0 5px 20px #18303333;
 }
+#launch::before { content: '▶'; margin-right: 10px; font-size: .8em; }
 .collection {
   display: grid;
   grid-template-columns: auto auto;

@@ -110,7 +110,7 @@ function hint() {
 function paint() {
   $('launch').hidden = Boolean(nonce) || active
   $('launch').disabled = starting || saving || (!ready && !loadFailed)
-  $('launch').textContent = loadFailed ? 'Retry' : starting ? 'Starting…' : 'Start recording'
+  $('launch').textContent = loadFailed ? 'Retry' : starting ? 'Starting…' : 'Start playing'
   $('start').hidden = !$('launch').hidden
   $('start').disabled = starting || saving || (!ready && !loadFailed)
   $('start').textContent = loadFailed ? 'Retry' : starting ? 'Starting…' : saving ? 'Saving…' : pendingSave ? 'Retry save' : active ? 'Pause' :
@@ -287,14 +287,18 @@ function suspend() {
   if (starting) attempt++
   pause()
 }
+function pauseMenu() {
+  suspend()
+  if (nonce && !saved && !expired && !saving && !$('discard').open && !$('details').open) $('discard').showModal()
+}
 document.addEventListener('pointerlockchange',() => {
   const locked = document.pointerLockElement === $('viewport')
   if (locked && !active && !starting) document.exitPointerLock()
-  else if (!locked && capture) suspend()
+  else if (!locked && capture && (active || starting)) pauseMenu()
   capture = locked
 })
 document.addEventListener('keydown',e => {
-  if (e.code === 'Escape' && (active || starting)) { suspend(); return }
+  if (e.code === 'Escape' && (active || starting)) { e.preventDefault(); pauseMenu(); return }
   if (!active && !starting && e.code === 'Space' && e.target===document.body && !$('details').open && !$('discard').open) {
     e.preventDefault()
     if (!e.repeat) toggleRun()
@@ -346,7 +350,7 @@ async function showDetails() {
 $('help').onclick = showDetails
 $('close-details').onclick = () => $('details').close()
 $('restart').onclick = () => { $('details').close(); $('discard').showModal() }
-$('cancel-restart').onclick = () => $('discard').close()
+$('cancel-restart').onclick = () => { $('discard').close(); void start() }
 $('confirm-restart').onclick = () => { $('discard').close(); void start(true) }
 
 async function boot() {
