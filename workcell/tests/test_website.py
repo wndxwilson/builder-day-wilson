@@ -4,6 +4,7 @@ import os
 from pathlib import Path
 import tempfile
 import unittest
+import uuid
 from unittest.mock import MagicMock, Mock, patch
 import zipfile
 
@@ -41,6 +42,79 @@ class HostedGame(unittest.TestCase):
                     self.assertEqual(response.status_code, 503)
                     temporary.assert_not_called()
                 client.portal.call(client.app.state.finishing.release)
+
+    def test_save_rechecks_after_upload(self):
+        store = MagicMock()
+        store.operator.return_value = {'id': 1, 'name': 'guest'}
+        store.has_episode.side_effect = [False, True]
+        with patch('sim.asgi.Store', return_value=store), patch('sim.asgi.verify_and_save') as verify:
+            with TestClient(create_app('unused', secure_cookie=False)) as client:
+                client.cookies.set('bsid', 'token')
+                response = client.post('/api/finish/' + '0'*32, content=b'x',
+                                       headers={'Content-Type':'application/octet-stream'})
+                self.assertTrue(response.json()['saved'])
+                verify.assert_not_called()
+
+    def test_upload_capacity_rejected_before_reading_body(self):
+        store = MagicMock()
+        store.operator.return_value = {'id': 1, 'name': 'guest'}
+        store.has_episode.return_value = False
+        with patch('sim.asgi.Store', return_value=store):
+            with TestClient(create_app('unused', secure_cookie=False)) as client:
+                client.cookies.set('bsid', 'token')
+                client.app.state.uploading = 2
+                with patch('sim.asgi.TemporaryFile') as temporary:
+                    response = client.post('/api/finish/' + '0'*32, content=b'x',
+                                           headers={'Content-Type':'application/octet-stream'})
+                    self.assertEqual(response.status_code, 503)
+                    temporary.assert_not_called()
+
+    def test_public_dashboard_is_cached_and_limited(self):
+        store = MagicMock()
+        store.standings.return_value = {'leaders': [], 'mine': None, 'total': 0, 'latest': None, 'latest_media': False}
+        with patch('sim.asgi.Store', return_value=store):
+            with TestClient(create_app('unused', secure_cookie=False)) as client:
+                for _ in range(120):
+                    self.assertEqual(client.get('/api/dashboard').status_code, 200)
+                self.assertEqual(client.get('/api/dashboard').status_code, 429)
+                store.standings.assert_called_once_with()
+
+    @unittest.skipUnless(all(os.getenv(key) for key in ('BRICKSHIFT_TEST_DATABASE', 'BRICKSHIFT_TEST_STORAGE_URL', 'BRICKSHIFT_TEST_STORAGE_KEY')),
+                         'Requires disposable PostgreSQL and private Supabase Storage')
+    def test_real_database_and_storage(self):
+        from sim.storage import delete_recording, request
+        from test_workcell import controls, packet
+        env = {'SUPABASE_URL': os.environ['BRICKSHIFT_TEST_STORAGE_URL'],
+               'SUPABASE_SECRET_KEY': os.environ['BRICKSHIFT_TEST_STORAGE_KEY']}
+        nonce = uuid.uuid4().hex[:28] + '1e19'
+        with patch.dict(os.environ, env):
+            with TestClient(create_app(os.environ['BRICKSHIFT_TEST_DATABASE'], secure_cookie=False)) as client:
+                run = client.post('/api/run', json={'nonce': nonce}).json()['run']
+                store = client.app.state.store
+                user = store.operator(client.cookies['bsid'])['id']
+                try:
+                    source = b''.join(map(packet, controls()))
+                    def finish():
+                        return client.post('/api/finish/' + nonce, content=source,
+                                           headers={'Content-Type':'application/octet-stream'})
+                    with patch.object(store, 'insert_episode', side_effect=Problem(503, 'test failure')):
+                        self.assertEqual(finish().status_code, 503)
+                    with self.assertRaises(Problem):
+                        request('GET', 'object/authenticated/recordings/' + run + '.mp4')
+                    response = finish()
+                    self.assertEqual(response.status_code, 200, response.text)
+                    self.assertTrue(client.get('/api/episode/' + run).json()['success'])
+                    self.assertTrue(request('GET', 'object/authenticated/recordings/' + run + '.mp4'))
+                    self.assertTrue(request('GET', 'object/authenticated/recordings/' + run + '.parquet'))
+                finally:
+                    try:
+                        delete_recording(run)
+                    finally:
+                        with store.db() as db:
+                            db.execute('DELETE FROM transaction_log WHERE operator=%s', (user,))
+                            db.execute('DELETE FROM episodes WHERE operator=%s', (user,))
+                            db.execute('DELETE FROM sessions WHERE operator=%s', (user,))
+                            db.execute('DELETE FROM operators WHERE id=%s', (user,))
 
     @unittest.skipUnless(os.getenv('BRICKSHIFT_TEST_DATABASE'), 'Requires a disposable PostgreSQL test database')
     @patch('sim.asgi.check_storage')

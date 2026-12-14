@@ -10,6 +10,16 @@ from sim.store import Problem
 
 
 class StorageUpload(unittest.TestCase):
+    @patch('sim.storage.delete_recording')
+    @patch('sim.storage.request', return_value=b'{"public":false}')
+    def test_media_read_failure_cleans_partial_upload(self, request, delete):
+        media = SimpleNamespace(video=io.BytesIO(b'video'), parquet=Mock())
+        media.parquet.read.side_effect = OSError('disk error')
+        with self.assertRaises(OSError):
+            upload_recording('abc', gzip.compress(b'{}'), media)
+        delete.assert_called_once_with('abc')
+        self.assertEqual([c.args[0] for c in request.call_args_list], ['GET', 'POST', 'POST'])
+
     @patch.dict('os.environ', {}, clear=True)
     @patch('sim.storage.dotenv_values', return_value={'SUPABASE_URL': 'https://example.invalid', 'SUPABASE_SECRET_KEY': 'secret'})
     @patch('sim.storage.urlopen')

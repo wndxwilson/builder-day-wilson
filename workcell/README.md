@@ -11,3 +11,6 @@ Raw ZIP export uses the regular requirements.
 
 Set `BRICKSHIFT_TEST_DATABASE` to a disposable PostgreSQL database to run the full
 test suite with `python -m unittest discover -s tests -v`. Do not use production.
+To test real storage too, also set `BRICKSHIFT_TEST_STORAGE_URL` and
+`BRICKSHIFT_TEST_STORAGE_KEY` for a disposable Supabase project with a private
+`recordings` bucket. The test creates and deletes its own recording and account.

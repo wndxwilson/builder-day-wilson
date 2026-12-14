@@ -164,10 +164,12 @@ async function finish() {
     if (!ticket.saved) {
       const {body} = await readFrames(nonce, true)
       let response
-      for (let n = 0; n < 4; n++) {
+      const deadline = Date.now() + 120000
+      while (true) {
         response = await fetch('/api/finish/' + nonce, {method:'POST', body, signal:AbortSignal.timeout(900000)})
-        if (response.status !== 503 || n === 3) break
-        await new Promise(resolve => setTimeout(resolve, 2000 * (n+1)))
+        if (![429, 503].includes(response.status) || Date.now() >= deadline) break
+        const seconds = Number(response.headers.get('Retry-After')) || 2
+        await new Promise(resolve => setTimeout(resolve, Math.min(Math.max(seconds, 1) * 1000, deadline - Date.now())))
       }
       const result = await response.json()
       if (!response.ok || !result.saved || result.run !== run) {

@@ -25,6 +25,8 @@ def create_app(database=None, secure_cookie=None):
         store = await run_in_threadpool(Store, database or configured_database())
         app.state.store = store
         app.state.finishing = asyncio.Lock()
+        app.state.uploading = 0
+        app.state.public_dashboard = None
         app.state.requests = {}
         try:
             yield
@@ -39,20 +41,23 @@ def create_app(database=None, secure_cookie=None):
 
     @app.middleware('http')
     async def headers(request, call_next):
+        limited = ((request.method == 'POST' and (request.url.path == '/api/run' or request.url.path.startswith('/api/finish/')))
+                   or (request.method == 'GET' and request.url.path == '/api/dashboard'))
+        if limited:
+            now = time.monotonic()
+            limits = request.app.state.requests
+            # shortcut: per-process limits, use a shared edge limit before scaling workers.
+            limits_copy = {key: value for key, value in limits.items() if value[0] > now - 60}
+            limits.clear()
+            limits.update(limits_copy)
+            group = 'dashboard' if request.method == 'GET' else 'run' if request.url.path == '/api/run' else 'finish'
+            key = (request.client.host, group)
+            started, count = limits.get(key, (now, 0))
+            if count >= {'dashboard': 120, 'run': 20, 'finish': 10}[group] or (key not in limits and len(limits) >= 10000):
+                return JSONResponse({'error':'Too many requests. Retry shortly.'}, status_code=429,
+                                    headers={'Retry-After':'60'})
+            limits[key] = (started, count + 1)
         if request.method == 'POST':
-            if request.url.path == '/api/run' or request.url.path.startswith('/api/finish/'):
-                now = time.monotonic()
-                limits = request.app.state.requests
-                # shortcut: per-process limits, use a shared edge limit before scaling workers.
-                limits_copy = {key: value for key, value in limits.items() if value[0] > now - 60}
-                limits.clear()
-                limits.update(limits_copy)
-                key = (request.client.host, request.url.path == '/api/run')
-                started, count = limits.get(key, (now, 0))
-                if count >= (20 if key[1] else 10) or (key not in limits and len(limits) >= 10000):
-                    return JSONResponse({'error':'Too many requests. Retry shortly.'}, status_code=429,
-                                        headers={'Retry-After':'60'})
-                limits[key] = (started, count + 1)
             origin = request.headers.get('origin')
             if origin and urlsplit(origin).netloc != request.headers.get('host'):
                 return JSONResponse({'error':'Open the game on its own website.'},status_code=403)
@@ -100,6 +105,13 @@ def create_app(database=None, secure_cookie=None):
     @app.get('/api/dashboard')
     def dashboard(request: Request):
         user = operator(request,False)
+        if not user:
+            cached = request.app.state.public_dashboard
+            if cached and cached[0] > time.monotonic():
+                return cached[1]
+            result = dict(user=None, **request.app.state.store.standings())
+            request.app.state.public_dashboard = (time.monotonic() + 10, result)
+            return result
         return dict(user=user,**request.app.state.store.standings(user['id'] if user else None))
 
     @app.get('/api/physics')
@@ -138,20 +150,42 @@ def create_app(database=None, secure_cookie=None):
         if lock.locked():
             return JSONResponse({'error':'Another recording is saving. Retry shortly.'}, status_code=503,
                                 headers={'Retry-After':'2'})
-        async with lock:
+        if request.app.state.uploading >= 2:
+            return JSONResponse({'error':'Too many uploads. Retry shortly.'}, status_code=503,
+                                headers={'Retry-After':'2'})
+        request.app.state.uploading += 1
+        try:
             with TemporaryFile() as source:
                 try:
                     size = 0
+                    started = time.monotonic()
                     async with asyncio.timeout(120):
-                        async for chunk in request.stream():
+                        stream = request.stream().__aiter__()
+                        while True:
+                            try:
+                                async with asyncio.timeout(10):
+                                    chunk = await anext(stream)
+                            except StopAsyncIteration:
+                                break
                             size += len(chunk)
                             if size > MAX_UPLOAD:
                                 raise Problem(413, 'Recording is too large.')
+                            elapsed = time.monotonic() - started
+                            if elapsed > 10 and size < elapsed * 65536:
+                                raise Problem(408, 'Upload is too slow. Retry saving.')
                             await run_in_threadpool(source.write, chunk)
                 except TimeoutError:
                     raise Problem(408, 'Upload timed out. Retry saving.') from None
-                source.seek(0)
-                await run_in_threadpool(verify_and_save, store, user, episode, offset, source)
+                if lock.locked():
+                    return JSONResponse({'error':'Another recording is saving. Retry shortly.'}, status_code=503,
+                                        headers={'Retry-After':'2'})
+                async with lock:
+                    if await run_in_threadpool(store.has_episode, user['id'], episode):
+                        return receipt
+                    source.seek(0)
+                    await run_in_threadpool(verify_and_save, store, user, episode, offset, source)
+        finally:
+            request.app.state.uploading -= 1
         return receipt
 
     @app.get('/api/episode/{episode}')

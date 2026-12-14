@@ -50,10 +50,10 @@ def upload_recording(episode, payload, media, log=None):
         ('mp4', media.video, 'video/mp4'),
         ('parquet', media.parquet, 'application/vnd.apache.parquet'),
     ):
-        if hasattr(data, 'read'):
-            data.seek(0)
-            data = data.read()
         try:
+            if hasattr(data, 'read'):
+                data.seek(0)
+                data = data.read()
             if log:
                 log('upload_started', name)
             request('POST', 'object/' + BUCKET + '/' + quote(episode, safe='') + '.' + name, data, kind)
