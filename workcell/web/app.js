@@ -165,7 +165,7 @@ async function finish() {
       const {body} = await readFrames(nonce, true)
       let response
       for (let n = 0; n < 4; n++) {
-        response = await fetch('/api/finish/' + nonce, {method:'POST', body, signal:AbortSignal.timeout(240000)})
+        response = await fetch('/api/finish/' + nonce, {method:'POST', body, signal:AbortSignal.timeout(900000)})
         if (response.status !== 503 || n === 3) break
         await new Promise(resolve => setTimeout(resolve, 2000 * (n+1)))
       }

@@ -4,7 +4,7 @@ import os
 from pathlib import Path
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import MagicMock, Mock, patch
 import zipfile
 
 from fastapi.testclient import TestClient
@@ -15,9 +15,37 @@ from sim.store import Problem, configured_database
 
 
 class HostedGame(unittest.TestCase):
+    def test_rate_limit_and_storage_health(self):
+        store = MagicMock()
+        with patch('sim.asgi.Store', return_value=store), patch('sim.asgi.check_storage') as storage:
+            with TestClient(create_app('unused', secure_cookie=False)) as client:
+                self.assertEqual(client.get('/healthz').status_code, 200)
+                storage.side_effect = Problem(503, 'Storage unavailable')
+                self.assertEqual(client.get('/healthz').status_code, 503)
+                for _ in range(20):
+                    self.assertEqual(client.post('/api/run', json={'nonce':'0'*32},
+                                                 headers={'Origin':'https://elsewhere.invalid'}).status_code, 403)
+                self.assertEqual(client.post('/api/run', json={'nonce':'0'*32}).status_code, 429)
+
+    def test_busy_save_rejected_before_reading_body(self):
+        store = MagicMock()
+        store.operator.return_value = {'id': 1, 'name': 'guest'}
+        store.has_episode.return_value = False
+        with patch('sim.asgi.Store', return_value=store):
+            with TestClient(create_app('unused', secure_cookie=False)) as client:
+                client.cookies.set('bsid', 'token')
+                client.portal.call(client.app.state.finishing.acquire)
+                with patch('sim.asgi.TemporaryFile') as temporary:
+                    response = client.post('/api/finish/' + '0'*32, content=b'x',
+                                           headers={'Content-Type':'application/octet-stream'})
+                    self.assertEqual(response.status_code, 503)
+                    temporary.assert_not_called()
+                client.portal.call(client.app.state.finishing.release)
+
     @unittest.skipUnless(os.getenv('BRICKSHIFT_TEST_DATABASE'), 'Requires a disposable PostgreSQL test database')
+    @patch('sim.asgi.check_storage')
     @patch('sim.storage.upload_recording')
-    def test_round_trip(self, upload):
+    def test_round_trip(self, upload, storage):
         from test_workcell import controls, packet
         database = os.environ['BRICKSHIFT_TEST_DATABASE']
         nonce = 'a'*28 + '1e19'

@@ -64,6 +64,17 @@ class BrowserRecording(unittest.TestCase):
                                 io.BytesIO(b''.join(map(packet, cmds))))
             self.assertEqual(error.exception.status,422)
 
+    def test_failed_database_save_cleans_only_unsaved_uploads(self):
+        for saved in (False, True):
+            store = Mock()
+            store.has_episode.return_value = saved
+            store.insert_episode.side_effect = Problem(503, 'Database unavailable')
+            with patch('sim.storage.upload_recording'), patch('sim.storage.delete_recording') as delete:
+                with self.assertRaises(Problem):
+                    verify_and_save(store, {'id':1, 'name':'test'}, 'test', [0,0],
+                                    io.BytesIO(b''.join(map(packet, controls()))))
+                self.assertEqual(delete.call_count, 0 if saved else 1)
+
     def test_parser_bounds_and_session_scoped_tickets(self):
         for data in (b'null\n', b'x'*520, packet({'dy':1000}), packet({'lift':True}),
                      packet({'claw':8}), packet({})[:-1]):

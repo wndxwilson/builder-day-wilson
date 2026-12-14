@@ -2,6 +2,7 @@
 from contextlib import asynccontextmanager
 import asyncio
 import os
+import time
 from tempfile import TemporaryFile
 from urllib.parse import urlsplit
 
@@ -13,6 +14,7 @@ from starlette.concurrency import run_in_threadpool
 
 from sim.recording import ASSETS, MAX_UPLOAD, ROOT, ticket, verify_and_save
 from sim.store import FORMATS, Problem, Store, GUEST_SESSION_SECONDS, configured_database
+from sim.storage import check_storage
 
 
 def create_app(database=None, secure_cookie=None):
@@ -23,6 +25,7 @@ def create_app(database=None, secure_cookie=None):
         store = await run_in_threadpool(Store, database or configured_database())
         app.state.store = store
         app.state.finishing = asyncio.Lock()
+        app.state.requests = {}
         try:
             yield
         finally:
@@ -37,6 +40,19 @@ def create_app(database=None, secure_cookie=None):
     @app.middleware('http')
     async def headers(request, call_next):
         if request.method == 'POST':
+            if request.url.path == '/api/run' or request.url.path.startswith('/api/finish/'):
+                now = time.monotonic()
+                limits = request.app.state.requests
+                # shortcut: per-process limits, use a shared edge limit before scaling workers.
+                limits_copy = {key: value for key, value in limits.items() if value[0] > now - 60}
+                limits.clear()
+                limits.update(limits_copy)
+                key = (request.client.host, request.url.path == '/api/run')
+                started, count = limits.get(key, (now, 0))
+                if count >= (20 if key[1] else 10) or (key not in limits and len(limits) >= 10000):
+                    return JSONResponse({'error':'Too many requests. Retry shortly.'}, status_code=429,
+                                        headers={'Retry-After':'60'})
+                limits[key] = (started, count + 1)
             origin = request.headers.get('origin')
             if origin and urlsplit(origin).netloc != request.headers.get('host'):
                 return JSONResponse({'error':'Open the game on its own website.'},status_code=403)
@@ -68,6 +84,7 @@ def create_app(database=None, secure_cookie=None):
     def health(request: Request):
         with request.app.state.store.db() as db:
             db.execute('SELECT id FROM episodes LIMIT 1')
+        check_storage()
         return {'status':'ready'}
 
     @app.get('/api/model')
@@ -117,22 +134,22 @@ def create_app(database=None, secure_cookie=None):
         receipt = {'run':episode, 'saved':True}
         if await run_in_threadpool(store.has_episode, user['id'], episode):
             return receipt
-        with TemporaryFile() as source:
-            try:
-                size = 0
-                async with asyncio.timeout(120):
-                    async for chunk in request.stream():
-                        size += len(chunk)
-                        if size > MAX_UPLOAD:
-                            raise Problem(413, 'Recording is too large.')
-                        await run_in_threadpool(source.write, chunk)
-            except TimeoutError:
-                raise Problem(408, 'Upload timed out. Retry saving.') from None
-            lock = request.app.state.finishing
-            if lock.locked():
-                return JSONResponse({'error':'Another recording is saving. Retry shortly.'}, status_code=503,
-                                    headers={'Retry-After':'2'})
-            async with lock:
+        lock = request.app.state.finishing
+        if lock.locked():
+            return JSONResponse({'error':'Another recording is saving. Retry shortly.'}, status_code=503,
+                                headers={'Retry-After':'2'})
+        async with lock:
+            with TemporaryFile() as source:
+                try:
+                    size = 0
+                    async with asyncio.timeout(120):
+                        async for chunk in request.stream():
+                            size += len(chunk)
+                            if size > MAX_UPLOAD:
+                                raise Problem(413, 'Recording is too large.')
+                            await run_in_threadpool(source.write, chunk)
+                except TimeoutError:
+                    raise Problem(408, 'Upload timed out. Retry saving.') from None
                 source.seek(0)
                 await run_in_threadpool(verify_and_save, store, user, episode, offset, source)
         return receipt

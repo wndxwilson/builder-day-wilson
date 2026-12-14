@@ -107,9 +107,17 @@ def _verify_and_save(store, user, episode, offset, source):
                     output.write(raw.rstrip())
                 output.write(b'],"success":true}')
             media.finish()
-            from sim.storage import upload_recording
+            from sim.storage import upload_recording, delete_recording
             upload_recording(episode, payload.getvalue(), media,
                              lambda event, artifact: store.log_transaction(episode, user['id'], event, artifact))
-            store.insert_episode(episode, user['id'], len(controls), payload.getvalue(), media)
+            try:
+                store.insert_episode(episode, user['id'], len(controls), payload.getvalue(), media)
+            except Exception:
+                try:
+                    if not store.has_episode(user['id'], episode):
+                        delete_recording(episode)
+                except Exception:
+                    logging.exception('Could not reconcile incomplete recording')
+                raise
         finally:
             media.close()

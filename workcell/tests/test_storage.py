@@ -36,9 +36,10 @@ class StorageUpload(unittest.TestCase):
         from urllib.error import URLError
         response = open_url.return_value.__enter__.return_value
         response.read.return_value = b'{"public":false}'
-        open_url.side_effect = [open_url.return_value, URLError('unavailable')]
+        open_url.side_effect = [open_url.return_value, URLError('unavailable'), open_url.return_value]
         log = Mock()
         media = SimpleNamespace(video=io.BytesIO(b'video'), parquet=io.BytesIO(b'parquet'))
         with self.assertRaises(Problem):
             upload_recording('abc', gzip.compress(b'{}'), media, log)
         self.assertEqual(log.call_args_list, [call('upload_started', 'json'), call('upload_failed', 'json')])
+        self.assertEqual(open_url.call_args_list[-1].args[0].get_method(), 'DELETE')
