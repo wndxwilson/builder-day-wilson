@@ -98,6 +98,11 @@ class Store:
             return db.execute('SELECT 1 FROM episodes WHERE operator=%s AND id=%s',
                               (user, episode)).fetchone() is not None
 
+    def log_transaction(self, episode, user, event, artifact=None):
+        with self.db() as db:
+            db.execute('INSERT INTO transaction_log(episode,operator,event,artifact) VALUES(%s,%s,%s,%s)',
+                       (episode, user, event, artifact))
+
     def insert_episode(self, episode, user, frames, blob, media):
         with self.db() as db:
             row = db.execute('''INSERT INTO episodes(id,operator,created,frames,payload) VALUES(%s,%s,%s,%s,%s)
@@ -105,6 +110,8 @@ class Store:
                              (episode, user, int(time.time()), frames, blob)).fetchone()
             if row is None:
                 return
+            db.execute("INSERT INTO transaction_log(episode,operator,event) VALUES(%s,%s,'recording_saved')",
+                       (episode, user))
             for kind, stream in [('mp4', media.video), ('parquet', media.parquet)]:
                 stream.seek(0)
                 for index, chunk in enumerate(iter(lambda: stream.read(CHUNK_BYTES), b'')):

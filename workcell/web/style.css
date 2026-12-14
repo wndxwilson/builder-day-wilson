@@ -69,6 +69,10 @@ dd, #mine { color: var(--muted); }
   .hud { left: auto; right: 10px; transform: none; max-width: calc(100% - 150px); }
 }
 .control-notes { position: absolute; z-index: 1; top: calc(max(16px,env(safe-area-inset-top)) + 48px); left: max(16px,env(safe-area-inset-left)); padding: 12px 14px; border: 1px solid var(--line); border-radius: 12px; background: var(--glass); pointer-events: none; }
+.database-status { display: flex; align-items: center; gap: 6px; margin-bottom: 8px; font-size: 12px; font-weight: 700; }
+.database-status::before { content: ''; width: 8px; height: 8px; border-radius: 50%; background: #9a7825; }
+.database-status[data-state="connected"]::before { background: #21834f; }
+.database-status[data-state="unavailable"]::before { background: #ba3b30; }
 .control-notes h2 { font-size: 15px; margin-bottom: 6px; }
 .control-notes dl { display: grid; grid-template-columns: auto auto; gap: 4px 12px; align-items: baseline; font-size: 13px; }
 .control-notes dt { font-family: ui-monospace, monospace; }
@@ -173,6 +177,12 @@ dd, #mine { color: var(--muted); }
 .collection b { font-variant-numeric: tabular-nums; }
 .collection small { grid-column: span 2; color: var(--muted); }
 .receipt { background: #173e50; color: #ffdc86; border: 2px solid #ffe6a3; }
+.receipt { pointer-events: auto; }
+.receipt-links { display: flex; flex-wrap: wrap; gap: 8px 14px; margin-top: 10px; }
+.receipt-links a { color: #fff; font-size: 13px; }
+.saving-notice { position: absolute; z-index: 2; top: 48%; left: 50%; transform: translate(-50%, -50%); display: flex; align-items: center; gap: 10px; padding: 14px 20px; border-radius: 12px; background: #173e50; color: #fff; font-weight: 700; }
+.saving-notice span { width: 16px; height: 16px; border: 2px solid #ffffff70; border-top-color: #ffdc86; border-radius: 50%; }
+@media (prefers-reduced-motion: no-preference) { .saving-notice span { animation: saving-spin .8s linear infinite; } @keyframes saving-spin { to { transform: rotate(360deg); } } }
 .receipt strong { font-size: 26px; line-height: 1.1; }
 .receipt small { color: #edf7f3; }
 .receipt .brick-bin { border-color: #8ecae2; }

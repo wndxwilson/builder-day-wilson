@@ -5,7 +5,7 @@ WORKDIR /app
 COPY --from=node /usr/local/bin/node /usr/local/bin/node
 COPY requirements-web.txt ./
 RUN pip install --no-cache-dir -r requirements-web.txt && useradd --create-home --uid 10001 player
-COPY sim/asgi.py sim/media.py sim/recording.py sim/store.py sim/
+COPY sim/asgi.py sim/media.py sim/recording.py sim/storage.py sim/store.py sim/
 COPY scripts/replay.mjs scripts/
 COPY supabase/migrations/*_brickshift_*.sql supabase/migrations/
 COPY web/ web/

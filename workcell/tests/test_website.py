@@ -16,7 +16,8 @@ from sim.store import Problem, configured_database
 
 class HostedGame(unittest.TestCase):
     @unittest.skipUnless(os.getenv('BRICKSHIFT_TEST_DATABASE'), 'Requires a disposable PostgreSQL test database')
-    def test_round_trip(self):
+    @patch('sim.storage.upload_recording')
+    def test_round_trip(self, upload):
         from test_workcell import controls, packet
         database = os.environ['BRICKSHIFT_TEST_DATABASE']
         nonce = 'a'*28 + '1e19'

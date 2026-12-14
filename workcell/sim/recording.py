@@ -4,6 +4,7 @@ import hashlib
 import hmac
 from io import BytesIO
 import json
+import logging
 from pathlib import Path
 import re
 import subprocess
@@ -57,6 +58,18 @@ def read_frame(source):
 
 
 def verify_and_save(store, user, episode, offset, source):
+    store.log_transaction(episode, user['id'], 'recording_started')
+    try:
+        _verify_and_save(store, user, episode, offset, source)
+    except Exception:
+        try:
+            store.log_transaction(episode, user['id'], 'recording_failed')
+        except Exception:
+            logging.exception('Could not log recording failure')
+        raise
+
+
+def _verify_and_save(store, user, episode, offset, source):
     controls = []
     while (frame := read_frame(source)) is not None:
         if len(controls) >= MAX_FRAMES:
@@ -94,6 +107,9 @@ def verify_and_save(store, user, episode, offset, source):
                     output.write(raw.rstrip())
                 output.write(b'],"success":true}')
             media.finish()
+            from sim.storage import upload_recording
+            upload_recording(episode, payload.getvalue(), media,
+                             lambda event, artifact: store.log_transaction(episode, user['id'], event, artifact))
             store.insert_episode(episode, user['id'], len(controls), payload.getvalue(), media)
         finally:
             media.close()

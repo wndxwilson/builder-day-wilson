@@ -16,9 +16,10 @@
   </div>
   <header class="identity">
     <img src="/favicon.svg" alt="" width="36" height="36">
-    <div><h1>Brickshift</h1><span>SO-101 · Data collection</span><br><span id="database-status" role="status">Database: checking…</span></div>
+    <div><h1>Brickshift</h1><span>SO-101 · Data collection</span></div>
   </header>
   <aside class="control-notes" aria-labelledby="notes-title">
+    <div id="database-status" class="database-status" role="status">Database: checking…</div>
     <h2 id="notes-title">Controls</h2>
     <dl>
       <dt>W / S</dt><dd>Reach / retract</dd>
@@ -35,10 +36,13 @@
     <div id="wrist-view"><span aria-hidden="true" class="crosshair"></span></div>
   </figure>
   <button id="launch" class="primary" disabled>Start playing</button>
+  <div id="saving-notice" class="saving-notice" hidden role="status"><span aria-hidden="true"></span>Saving your run…</div>
   <div class="receipt" id="receipt" hidden role="status">
     <span class="brick-bin" aria-hidden="true"><i></i></span>
     <span class="spark-ring" id="sparks" aria-hidden="true"></span>
-    <div><strong>Brick in the box!</strong><small>+1 brick · Demonstration saved</small></div>
+    <div><strong>Brick in the box!</strong><small>+1 brick · Demonstration saved</small>
+      <div class="receipt-links"><a id="saved-video">Download video</a><a id="saved-parquet">Download Parquet</a><a href="/api/dataset">Download all (ZIP)</a></div>
+    </div>
   </div>
   <div class="hud">
     <div class="collection"><span aria-hidden="true">▦</span><b id="brick-count">—</b><small>Bricks</small></div>

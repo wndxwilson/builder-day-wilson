@@ -14,8 +14,10 @@ async function checkDatabase() {
     const response = await fetch('/healthz', {cache: 'no-store', signal: AbortSignal.timeout(10000)})
     if (!response.ok || (await response.json()).status !== 'ready') throw new Error('Unavailable')
     $('database-status').textContent = 'Database: connected'
+    $('database-status').dataset.state = 'connected'
   } catch {
     $('database-status').textContent = 'Database: unavailable'
+    $('database-status').dataset.state = 'unavailable'
   }
 }
 checkDatabase()
@@ -120,6 +122,7 @@ function paint() {
   if ($('phase').textContent !== status) $('phase').textContent = status
   $('phase').classList.toggle('record',active)
   $('hint').textContent = hint()
+  $('saving-notice').hidden = !saving
   $('touch-pad').hidden = !touch || !active
   $('restart').hidden = !nonce || saved || expired || saving
   $('download').hidden = !saved
@@ -173,6 +176,8 @@ async function finish() {
     }
     saved = true
     pendingSave = false
+    $('saved-video').href = '/api/episode/' + run + '/mp4'
+    $('saved-parquet').href = '/api/episode/' + run + '/parquet'
     $('receipt').hidden = false
     localStorage.removeItem(checkpoint)
     await discardFrames(nonce)

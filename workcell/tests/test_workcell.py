@@ -3,7 +3,7 @@ import io
 import json
 import subprocess
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 import av
 import pyarrow.parquet as pq
@@ -35,8 +35,10 @@ class BrowserRecording(unittest.TestCase):
                             table=pq.read_table(media.parquet))
         store = Mock()
         store.insert_episode.side_effect = insert
-        verify_and_save(store, {'id':1,'name':'guest'}, 'test', [0,0],
-                        io.BytesIO(b''.join(map(packet, controls()))))
+        with patch('sim.storage.upload_recording') as upload:
+            verify_and_save(store, {'id':1,'name':'guest'}, 'test', [0,0],
+                            io.BytesIO(b''.join(map(packet, controls()))))
+            upload.assert_called_once()
         self.assertEqual(captured['video_frames'], captured['frames'])
         record, rows = captured['record'], captured['table']
         self.assertTrue(record['success'])
