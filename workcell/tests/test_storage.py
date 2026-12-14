@@ -2,14 +2,30 @@ import gzip
 import io
 import json
 import unittest
+from contextlib import nullcontext
 from types import SimpleNamespace
 from unittest.mock import Mock, call, patch
 
-from sim.storage import upload_recording
+from sim.storage import cleanup_recordings, upload_recording
 from sim.store import Problem
 
 
 class StorageUpload(unittest.TestCase):
+    @patch('sim.storage.delete_recording')
+    def test_cleanup_retries_failure_and_skips_saved_or_active_runs(self, delete):
+        store = Mock()
+        store.stale_recordings.return_value = [{'episode':'unfinished', 'operator':1},
+                                               {'episode':'saved', 'operator':2}]
+        store.episode_guard.side_effect = lambda _: nullcontext()
+        store.needs_cleanup.side_effect = lambda episode: episode == 'unfinished'
+        delete.side_effect = [Problem(503, 'unavailable'), None]
+        with self.assertLogs(level='ERROR'):
+            cleanup_recordings(store)
+        store.log_transaction.assert_not_called()
+        cleanup_recordings(store)
+        self.assertEqual(delete.call_args_list, [call('unfinished'), call('unfinished')])
+        store.log_transaction.assert_called_once_with('unfinished', 1, 'cleanup_completed')
+
     @patch('sim.storage.delete_recording')
     @patch('sim.storage.request', return_value=b'{"public":false}')
     def test_media_read_failure_cleans_partial_upload(self, request, delete):

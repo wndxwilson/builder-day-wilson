@@ -1,6 +1,7 @@
 """Hosted Brickshift website. Browser simulation and completed recording ingestion."""
 from contextlib import asynccontextmanager
 import asyncio
+import logging
 import os
 import time
 from tempfile import TemporaryFile
@@ -14,7 +15,7 @@ from starlette.concurrency import run_in_threadpool
 
 from sim.recording import ASSETS, MAX_UPLOAD, ROOT, ticket, verify_and_save
 from sim.store import FORMATS, Problem, Store, GUEST_SESSION_SECONDS, configured_database
-from sim.storage import check_storage
+from sim.storage import check_storage, cleanup_recordings
 
 
 def create_app(database=None, secure_cookie=None):
@@ -28,9 +29,24 @@ def create_app(database=None, secure_cookie=None):
         app.state.uploading = 0
         app.state.public_dashboard = None
         app.state.requests = {}
+        stop = asyncio.Event()
+
+        async def cleanup_loop():
+            while not stop.is_set():
+                try:
+                    await asyncio.wait_for(stop.wait(), timeout=60)
+                except TimeoutError:
+                    try:
+                        await run_in_threadpool(cleanup_recordings, store)
+                    except Exception:
+                        logging.exception('Could not scan incomplete recordings')
+
+        cleaner = asyncio.create_task(cleanup_loop())
         try:
             yield
         finally:
+            stop.set()
+            await cleaner
             await run_in_threadpool(store.close)
 
     app = FastAPI(title='Brickshift', docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan)
@@ -180,10 +196,12 @@ def create_app(database=None, secure_cookie=None):
                     return JSONResponse({'error':'Another recording is saving. Retry shortly.'}, status_code=503,
                                         headers={'Retry-After':'2'})
                 async with lock:
-                    if await run_in_threadpool(store.has_episode, user['id'], episode):
-                        return receipt
-                    source.seek(0)
-                    await run_in_threadpool(verify_and_save, store, user, episode, offset, source)
+                    def save():
+                        with store.episode_guard(episode):
+                            if not store.has_episode(user['id'], episode):
+                                source.seek(0)
+                                verify_and_save(store, user, episode, offset, source)
+                    await run_in_threadpool(save)
         finally:
             request.app.state.uploading -= 1
         return receipt

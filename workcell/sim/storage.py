@@ -43,6 +43,18 @@ def delete_recording(episode):
     request('DELETE', 'object/' + BUCKET, json.dumps({'prefixes': names}).encode())
 
 
+def cleanup_recordings(store):
+    for row in store.stale_recordings():
+        episode, user = row['episode'], row['operator']
+        try:
+            with store.episode_guard(episode):
+                if store.needs_cleanup(episode):
+                    delete_recording(episode)
+                    store.log_transaction(episode, user, 'cleanup_completed')
+        except Exception:
+            logging.exception('Could not clean incomplete recording')
+
+
 def upload_recording(episode, payload, media, log=None):
     check_storage()
     for name, data, kind in (

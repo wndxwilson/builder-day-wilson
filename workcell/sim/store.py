@@ -103,6 +103,29 @@ class Store:
             db.execute('INSERT INTO transaction_log(episode,operator,event,artifact) VALUES(%s,%s,%s,%s)',
                        (episode, user, event, artifact))
 
+    @contextmanager
+    def episode_guard(self, episode):
+        with self.db() as db:
+            db.execute('SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))', (episode,))
+            yield
+
+    def stale_recordings(self):
+        with self.db() as db:
+            return db.execute('''SELECT episode, operator FROM (
+                    SELECT DISTINCT ON (episode) episode, operator, event, created
+                    FROM transaction_log ORDER BY episode, id DESC
+                ) latest WHERE event <> 'cleanup_completed'
+                  AND created < now() - interval '1 hour'
+                  AND NOT EXISTS (SELECT 1 FROM episodes WHERE id=latest.episode)
+                ORDER BY created LIMIT 10''').fetchall()
+
+    def needs_cleanup(self, episode):
+        with self.db() as db:
+            return db.execute('''SELECT 1 FROM transaction_log t
+                WHERE t.id=(SELECT max(id) FROM transaction_log WHERE episode=%s)
+                  AND t.event <> 'cleanup_completed' AND t.created < now() - interval '1 hour'
+                  AND NOT EXISTS (SELECT 1 FROM episodes WHERE id=t.episode)''', (episode,)).fetchone() is not None
+
     def insert_episode(self, episode, user, frames, blob, media):
         with self.db() as db:
             row = db.execute('''INSERT INTO episodes(id,operator,created,frames,payload) VALUES(%s,%s,%s,%s,%s)

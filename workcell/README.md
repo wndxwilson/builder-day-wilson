@@ -14,3 +14,6 @@ test suite with `python -m unittest discover -s tests -v`. Do not use production
 To test real storage too, also set `BRICKSHIFT_TEST_STORAGE_URL` and
 `BRICKSHIFT_TEST_STORAGE_KEY` for a disposable Supabase project with a private
 `recordings` bucket. The test creates and deletes its own recording and account.
+
+The server retries cleanup of incomplete recordings after one hour. A database
+lock prevents cleanup from deleting recordings while another server saves them.

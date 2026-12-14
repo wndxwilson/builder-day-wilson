@@ -79,6 +79,36 @@ class HostedGame(unittest.TestCase):
                 self.assertEqual(client.get('/api/dashboard').status_code, 429)
                 store.standings.assert_called_once_with()
 
+    @unittest.skipUnless(os.getenv('BRICKSHIFT_TEST_DATABASE'), 'Requires a disposable PostgreSQL test database')
+    def test_cleanup_checks_saved_and_stale_rows_in_postgres(self):
+        from sim.storage import cleanup_recordings
+        from sim.store import Store
+        store = Store(os.environ['BRICKSHIFT_TEST_DATABASE'])
+        user, _ = store.create_guest()
+        stale, saved = uuid.uuid4().hex, uuid.uuid4().hex
+        try:
+            for episode in (stale, saved):
+                store.log_transaction(episode, user['id'], 'recording_started')
+            with store.db() as db:
+                db.execute("UPDATE transaction_log SET created=now()-interval '2 hours' WHERE operator=%s", (user['id'],))
+                db.execute('INSERT INTO episodes(id,operator,created,frames,payload) VALUES(%s,%s,0,1,%s)',
+                           (saved, user['id'], b'payload'))
+            self.assertTrue(store.needs_cleanup(stale))
+            self.assertFalse(store.needs_cleanup(saved))
+            with patch.object(store, 'stale_recordings', return_value=[{'episode': stale, 'operator': user['id']},
+                                                                     {'episode': saved, 'operator': user['id']}]), \
+                 patch('sim.storage.delete_recording') as delete:
+                cleanup_recordings(store)
+                delete.assert_called_once_with(stale)
+            self.assertFalse(store.needs_cleanup(stale))
+        finally:
+            with store.db() as db:
+                db.execute('DELETE FROM transaction_log WHERE operator=%s', (user['id'],))
+                db.execute('DELETE FROM episodes WHERE operator=%s', (user['id'],))
+                db.execute('DELETE FROM sessions WHERE operator=%s', (user['id'],))
+                db.execute('DELETE FROM operators WHERE id=%s', (user['id'],))
+            store.close()
+
     @unittest.skipUnless(all(os.getenv(key) for key in ('BRICKSHIFT_TEST_DATABASE', 'BRICKSHIFT_TEST_STORAGE_URL', 'BRICKSHIFT_TEST_STORAGE_KEY')),
                          'Requires disposable PostgreSQL and private Supabase Storage')
     def test_real_database_and_storage(self):
